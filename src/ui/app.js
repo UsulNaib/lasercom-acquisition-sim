@@ -6,7 +6,7 @@ import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
-import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels } from '../sim/weather.js';
+import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels, cloudProfile } from '../sim/weather.js';
 import { autoAtmosphere, AUTO_FIELDS } from '../sim/atmoauto.js';
 import * as C from './charts.js';
 
@@ -93,7 +93,9 @@ function refreshPassList() {
     const snap = cfg.weather.snapshot;
     if (snap && snapshotCovers(snap, p.tMax.getTime(), p.tMax.getTime())) {
       const e = ensembleAt(snap, p.tMax.getTime(), cfg.groundStation.altM);
-      wx = ` · ☁ ${Math.round(e.mean * 100)}% (${Math.round(e.p10 * 100)}–${Math.round(e.p90 * 100)})`;
+      wx = ` · ☁ ${Math.round(e.mean * 100)}% (${Math.round(e.p10 * 100)}–${Math.round(e.p90 * 100)}) above OGS`
+        + (e.totalMean != null ? `, ${Math.round(e.totalMean * 100)}% all heights` : '')
+        + (e.high >= 0.05 ? `, cirrus ${Math.round(e.high * 100)}%` : '');
     }
     o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}${wx}`;
     sel.appendChild(o);
@@ -811,6 +813,20 @@ function renderGeometry(c, g) {
         { name: '90th percentile', color: C.COLORS.s1, dash: true, points: pts((i) => q(i, 0.9)) },
         { name: 'Cirrus (mean)', color: C.COLORS.s2, points: pts((i) => series.reduce((a, w) => a + w.fHigh[i], 0) / series.length) },
       ], { yMin: 0, yMax: 1, yFmt: (v) => `${Math.round(v * 100)}%` });
+      const prof = cloudProfile(snap, Date.parse(g.pass ? g.pass.tMax : g.t0));
+      if (prof && prof.length) {
+        const d = document.createElement('div');
+        d.innerHTML = '<h4>Forecast cloud profile at culmination (cloud cover vs height) [%]</h4><div></div>';
+        box.appendChild(d);
+        C.lineChart(d.lastChild, [
+          { name: 'Ensemble mean', color: C.COLORS.s1, points: prof.map((r) => [r.heightM / 1000, r.mean]) },
+          { name: '90th percentile', color: C.COLORS.s1, dash: true, points: prof.map((r) => [r.heightM / 1000, r.p90]) },
+        ], {
+          height: 170, yMin: 0, yMax: 100, xMin: 0, xLabel: 'height above sea level [km]', yFmt: (v) => `${Math.round(v)}%`,
+          vlines: [{ x: c.groundStation.altM / 1000, label: `OGS ${c.groundStation.altM} m`, color: C.COLORS.critical }],
+          tipX: (x) => { const r = prof.reduce((b, q) => (Math.abs(q.heightM / 1000 - x) < Math.abs(b.heightM / 1000 - x) ? q : b)); return `${r.level} hPa ≈ ${(r.heightM / 1000).toFixed(1)} km`; },
+        });
+      }
     }
     chart('Scintillation index σI²', [
       { name: 'Uplink', color: C.COLORS.s1, points: pick((a) => a.sI2Up) },

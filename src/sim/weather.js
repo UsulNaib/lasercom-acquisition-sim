@@ -238,7 +238,10 @@ export function ensembleAt(snap, tMs, altM = 0) {
   const cs = snap.members.map((_, m) => cloudsAboveStation(sampleMember(snap, m, tMs), altM));
   const fs = cs.map((x) => x.thick).sort((a, b) => a - b);
   const q = (p) => fs[Math.min(fs.length - 1, Math.max(0, Math.round(p * (fs.length - 1))))];
-  return { mean: fs.reduce((a, b) => a + b, 0) / fs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), high: cs.reduce((a, x) => a + x.high, 0) / cs.length, members: fs.length, method: cs[0].method };
+  // total cover at all heights (incl. below the station), for comparison
+  const totals = snap.members.map((_, m) => { const x = sampleMember(snap, m, tMs); return x.total != null ? x.total / 100 : (x.low != null ? 1 - (1 - x.low / 100) * (1 - (x.mid ?? 0) / 100) : null); }).filter((v) => v != null);
+  const totalMean = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : null;
+  return { mean: fs.reduce((a, b) => a + b, 0) / fs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), high: cs.reduce((a, x) => a + x.high, 0) / cs.length, members: fs.length, method: cs[0].method, totalMean };
 }
 
 // Ensemble median of one variable at a time (null if no member has it).
@@ -252,4 +255,19 @@ export function ensembleStation(snap, tMs, altM) {
   const sl = snap.members.map((_, m) => stationLevel(sampleMember(snap, m, tMs), altM));
   const med = (vals) => { const v = vals.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
   return { rh: med(sl.map((x) => x.rh)), wind: med(sl.map((x) => x.wind)), fromLevels: sl.some((x) => x.fromLevels) };
+}
+
+// Ensemble-mean cloud cover per pressure level with its height (for the profile chart).
+export function cloudProfile(snap, tMs) {
+  if (!hasPressureLevels(snap)) return null;
+  const rows = [];
+  for (const l of CLOUD_LEVELS) {
+    const vals = snap.members.map((_, m) => sampleMember(snap, m, tMs)).filter((x) => x.pl && x.pl.cc[l] != null);
+    if (!vals.length) continue;
+    const z = vals[0].gh[l];
+    if (z == null) continue;
+    const cc = vals.map((x) => x.pl.cc[l]).sort((a, b) => a - b);
+    rows.push({ level: l, heightM: z, mean: cc.reduce((a, b) => a + b, 0) / cc.length, p90: cc[Math.round(0.9 * (cc.length - 1))] });
+  }
+  return rows.sort((a, b) => a.heightM - b.heightM);
 }
