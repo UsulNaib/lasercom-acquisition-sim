@@ -6,7 +6,8 @@ import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
-import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries } from '../sim/weather.js';
+import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleMedian } from '../sim/weather.js';
+import { autoAtmosphere, AUTO_FIELDS } from '../sim/atmoauto.js';
 import * as C from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,7 @@ function loadStored() {
 function store() { try { localStorage.setItem(STORE_KEY, JSON.stringify(cfg)); } catch { /* storage unavailable */ } }
 
 // ------------------------------------------------------------------ form
+const AUTO_TRIGGERS = /^(atmosphere\.autoProfile|orbit\.tleA[12]|groundStation\.|scenario\.(startTimeUtc|assumedTleAgeDays|passSearchDays|passRiseUtc|geometryMode|linkType))/;
 const PASS_INPUTS = /^(orbit\.tleA[12]|groundStation\.|scenario\.(startTimeUtc|assumedTleAgeDays|passSearchDays|geometryMode|linkType))/;
 const VIS_PATHS = /^(scenario\.linkType|scenario\.geometryMode|orbit\.satBSource|pat\.leader|terminals\.[AB]\.name)$/;
 
@@ -107,6 +109,49 @@ function refreshPassList() {
   }
 }
 
+// ---- automatic atmosphere from pass + forecast
+function selectedPass() {
+  if (cfg.scenario.linkType !== 'S2G' || cfg.scenario.geometryMode !== 'tle') return null;
+  let passes;
+  try { passes = listPasses(cfg); } catch { return null; }
+  if (!passes.length) return null;
+  const sel = Date.parse(cfg.scenario.passRiseUtc || '');
+  const k = isFinite(sel) ? passes.findIndex((p) => Math.abs(p.rise.getTime() - sel) < 300e3) : -1;
+  return { pass: passes[Math.max(0, k)], index: Math.max(0, k) };
+}
+
+// Recompute the automatic atmosphere values; returns true if something changed.
+function applyAutoAtmosphere() {
+  const a = cfg.atmosphere;
+  if (!a.autoProfile || cfg.scenario.linkType !== 'S2G') return false;
+  const sp = selectedPass();
+  const ctx = { sunElDeg: sp ? sp.pass.sunElDeg : -90, wind10: null, wind200: null, rh: null };
+  let src = sp ? `pass #${sp.index + 1} (${sp.pass.tMax.toISOString().slice(0, 16).replace('T', ' ')}Z)` : 'no pass found – night assumed';
+  const snap = cfg.weather.snapshot;
+  if (sp && snap && snapshotCovers(snap, sp.pass.tMax.getTime(), sp.pass.tMax.getTime())) {
+    const t = sp.pass.tMax.getTime();
+    ctx.wind10 = ensembleMedian(snap, t, 'w10') ?? ensembleMedian(snap, t, 'w850');
+    ctx.wind200 = ensembleMedian(snap, t, 'w200');
+    ctx.rh = ensembleMedian(snap, t, 'rh');
+    src += ', ensemble-median forecast';
+  }
+  const { values, explain } = autoAtmosphere(cfg.groundStation, ctx);
+  const info = `Auto for ${src}: ${explain.join('; ')}.`;
+  const changed = AUTO_FIELDS.some((k) => a[k] !== values[k]) || a.autoInfo !== info;
+  Object.assign(a, values);
+  a.autoInfo = info;
+  return changed;
+}
+
+function syncAutoInputs() {
+  for (const k of AUTO_FIELDS) { const el = document.getElementById(`f_atmosphere_${k}`); if (el) el.value = cfg.atmosphere[k]; }
+  const cb = document.getElementById('f_atmosphere_autoProfile');
+  if (cb) cb.checked = !!cfg.atmosphere.autoProfile;
+  const note = document.getElementById('autoInfoNote');
+  if (note) note.textContent = cfg.atmosphere.autoInfo || '–';
+  refreshVisibility();
+}
+
 // ---- weather forecast (Open-Meteo ensemble)
 function updateWeatherNote(msg, isErr) {
   const note = document.getElementById('wxNote');
@@ -134,6 +179,7 @@ async function fetchWeather() {
     if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
     cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model);
     if (!cfg.weather.enabled) cfg.weather.enabled = true;
+    applyAutoAtmosphere();
     store();
     buildForm();
     setStatus('Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
@@ -162,6 +208,7 @@ function partToolbar(secId) {
   };
   el.querySelector('[data-act=imp]').onclick = () => pickJson((data, fileName) => {
     cfg = kind === 'ground' ? importGroundStation(cfg, data) : importSpaceTerminal(cfg, id, data);
+    applyAutoAtmosphere();
     store(); buildForm(); refreshPassList();
     setStatus(`Imported ${what} "${escapeHtml(kind === 'ground' ? cfg.groundStation.name : cfg.terminals[id].name)}" from ${escapeHtml(fileName)}${id ? ` into terminal ${id}` : ''}.`);
   });
@@ -176,6 +223,7 @@ function atmToolbar() {
   el.querySelector('button').onclick = () => {
     const k = el.querySelector('select').value;
     Object.assign(cfg.atmosphere, ATM_PROFILES[k].values);
+    cfg.atmosphere.autoProfile = false;
     store(); buildForm();
     setStatus(`Applied atmosphere profile "${ATM_PROFILES[k].label}".`);
   };
@@ -264,13 +312,21 @@ function fieldEl(f) {
   wrap.appendChild(label);
   const val = getPath(cfg, f.path);
   let input;
+  if (f.type === 'info') {
+    wrap.classList.add('wide');
+    const note = document.createElement('div');
+    note.className = 'note autoinfo'; note.id = 'autoInfoNote';
+    note.textContent = getPath(cfg, f.path) || '–';
+    wrap.appendChild(note);
+    return wrap;
+  }
   if (f.type === 'weather') {
     wrap.classList.add('wide');
     const box = document.createElement('div');
     box.className = 'wxbox';
     box.innerHTML = `<div class="row"><button type="button" class="mini" data-act="fetch">Fetch forecast</button><button type="button" class="mini" data-act="clear">Clear</button></div><div class="note" id="wxNote"></div>`;
     box.querySelector('[data-act=fetch]').onclick = fetchWeather;
-    box.querySelector('[data-act=clear]').onclick = () => { cfg.weather.snapshot = null; store(); updateWeatherNote(); refreshPassList(); };
+    box.querySelector('[data-act=clear]').onclick = () => { cfg.weather.snapshot = null; applyAutoAtmosphere(); store(); updateWeatherNote(); refreshPassList(); syncAutoInputs(); };
     wrap.appendChild(box);
     setTimeout(updateWeatherNote, 0);
     return wrap;
@@ -353,6 +409,13 @@ function onFieldChange(f, input) {
   }
   if (f.type === 'select' && typeof getPath(DEFAULT_CONFIG, f.path) === 'number') v = Number(v);
   setPath(cfg, f.path, v);
+  const autoKey = f.path.startsWith('atmosphere.') && AUTO_FIELDS.includes(f.path.slice(11));
+  if (autoKey && cfg.atmosphere.autoProfile) {
+    cfg.atmosphere.autoProfile = false;
+    setStatus('Atmosphere switched to <b>manual</b> because you edited an automatically chosen value. Tick "Choose automatically" to recompute.');
+    syncAutoInputs();
+  }
+  if (AUTO_TRIGGERS.test(f.path) && applyAutoAtmosphere()) syncAutoInputs();
   store();
   if (PASS_INPUTS.test(f.path)) refreshPassList();
   if (f.type === 'pass') { showGeometryOnly(); return; }
@@ -431,6 +494,7 @@ function runJob(c, label) {
 }
 
 async function run() {
+  if (applyAutoAtmosphere()) { store(); syncAutoInputs(); }
   const errs = validateConfig(cfg);
   showErrors(errs);
   if (errs.length) return;
@@ -447,6 +511,7 @@ async function run() {
 
 // Run the same configuration twice, once with each terminal as leader.
 async function compareLeaders() {
+  if (applyAutoAtmosphere()) { store(); syncAutoInputs(); }
   const errs = validateConfig(cfg);
   showErrors(errs);
   if (errs.length) return;
@@ -915,9 +980,10 @@ function trackTopbar() {
 
 function init() {
   trackTopbar();
+  if (applyAutoAtmosphere()) store();
   const sel = $('preset');
   for (const [k, p] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = p.label; sel.appendChild(o); }
-  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); store(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
+  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); applyAutoAtmosphere(); store(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
   $('btnSave').onclick = () => download(`${slug(cfg.name)}.json`, JSON.stringify(cfg, null, 2));
   $('btnOpen').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (ev) => {

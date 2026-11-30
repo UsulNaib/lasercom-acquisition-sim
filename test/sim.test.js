@@ -237,3 +237,20 @@ test('weather forecast drives cloud blockage in the simulation', async () => {
   c.weather.snapshot = parseEnsemble(fakeEnsemble(t0 + 30 * 86400e3, 6, 4, () => 0), 'ecmwf_ifs025');
   assert.throws(() => quick(c, 1), /does not cover/);
 });
+
+test('automatic atmosphere: day worse than night, high site better, jet raises fG', async () => {
+  const { autoAtmosphere } = await import('../src/sim/atmoauto.js');
+  const gs = { altM: 2400 };
+  const night = autoAtmosphere(gs, { sunElDeg: -30 }).values;
+  const day = autoAtmosphere(gs, { sunElDeg: 50 }).values;
+  assert.ok(day.r0ZenithCm < night.r0ZenithCm && day.greenwoodZenithHz > night.greenwoodZenithHz);
+  assert.ok(day.daySkyPenaltyDb > 0 && night.daySkyPenaltyDb === 0);
+  const sea = autoAtmosphere({ altM: 0 }, { sunElDeg: -30 }).values;
+  assert.ok(sea.r0ZenithCm < night.r0ZenithCm && sea.zenithAttenuationDb > night.zenithAttenuationDb);
+  const jet = autoAtmosphere(gs, { sunElDeg: -30, wind10: 5, wind200: 60 }).values;
+  assert.ok(jet.greenwoodZenithHz > night.greenwoodZenithHz);
+  const humid = autoAtmosphere(gs, { sunElDeg: -30, rh: 98 }).values;
+  assert.ok(humid.zenithAttenuationDb > night.zenithAttenuationDb);
+  // values stay in typical published ranges
+  assert.ok(night.r0ZenithCm >= 10 && night.r0ZenithCm <= 18 && night.greenwoodZenithHz >= 20 && night.greenwoodZenithHz <= 80);
+});

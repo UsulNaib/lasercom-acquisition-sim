@@ -55,7 +55,6 @@ button.mini { padding: 2px 8px; font-size: 12px; }
 .field.wide { grid-template-columns: 1fr; }
 .field.wide input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
 .field .row { display: flex; gap: 4px; }
-.field input:invalid { border-color: var(--critical); }
 .field .help { grid-column: 1 / -1; font-size: 11px; color: var(--text2); margin-top: -2px; }
 .grouphdr { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text2); margin: 10px 0 2px; }
 .note { font-size: 11px; color: var(--text2); padding: 4px 0; }
@@ -121,3 +120,4 @@ td.win { font-weight: 700; }
 .parttools span { flex: 1 1 160px; }
 .parttools select.mini { font-size: 12px; padding: 2px 4px; max-width: 200px; }
 .wxbox .row { display: flex; gap: 6px; }
+.note.autoinfo { background: #f3f8f1; border-left: 3px solid var(--good); padding: 6px 8px; border-radius: 4px; color: var(--text); }

@@ -53,6 +53,14 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 
   Weather data by Open-Meteo.com, licensed under CC BY 4.0. The free API is for non-commercial use.
 
+  **Automatic atmosphere (default on):** the turbulence values are chosen for the selected pass and filled into the form. You can still edit them; editing switches to manual, and ticking the option again recomputes them.
+  - Day or night comes from the Sun elevation at culmination. Daytime convection lowers r0 as the Sun rises.
+  - The site altitude affects both r0 (night r0 ≈ 7 + 3 × altitude in km, in cm) and the clear-sky loss.
+  - With a loaded forecast, the ensemble-median winds near the ground and at 200 hPa give fG = 0.427 v_eff / r0. The ground layer dominates by day, the jet stream at night.
+  - Humidity adds haze loss.
+  - The isoplanatic angle is 0.314 r0 / h_eff, and scintillation scales with (10 cm / r0)^5/6.
+  - The panel shows how each value was derived. These are heuristics calibrated to typical published site values, not a turbulence forecast.
+
   Profiles (night, day, strong turbulence, broken clouds) fill typical values. These are first-order engineering formulas, not a wave-optics simulation.
 - **Point-ahead error**, **centroid errors**, **tracking residual** and **uncertainty growth** after a fix.
 - **Gaussian beam link budget:** `P_rx = P_tx · 2/(π w² R²) · A_rx · losses · exp(−2θ²/w²)`, with separate acquisition and communication divergences.

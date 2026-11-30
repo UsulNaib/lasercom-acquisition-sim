@@ -91,6 +91,8 @@ export const DEFAULT_CONFIG = {
     earthGrazingAltKm: 80,
   },
   atmosphere: {
+    autoProfile: true,           // derive turbulence from the pass (day/night), site and forecast
+    autoInfo: '',                // explanation of the automatic choice (read-only)
     wavelengthNm: 1550,
     zenithAttenuationDb: 1.0,
     r0ZenithCm: 10,              // Fried parameter at 500 nm, zenith
@@ -290,6 +292,8 @@ export const SCHEMA = [
   },
   {
     id: 'atm', title: 'Atmosphere (space–ground)', show: isS2G, fields: [
+      { path: 'atmosphere.autoProfile', label: 'Choose automatically from pass & forecast', type: 'bool' },
+      { path: 'atmosphere.autoInfo', label: 'Automatic choice', type: 'info', show: (c) => c.atmosphere.autoProfile },
       { path: 'atmosphere.wavelengthNm', label: 'Operating wavelength', unit: 'nm' },
       { path: 'atmosphere.zenithAttenuationDb', label: 'Clear-sky loss at zenith', unit: 'dB', step: 0.1 },
       { group: 'Turbulence (zenith, 500 nm reference)' },

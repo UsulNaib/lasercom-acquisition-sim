@@ -12,7 +12,10 @@ export const WEATHER_MODELS = {
   icon_seamless: { label: 'DWD ICON EPS (40 members, 7.5 days; total cloud only)', days: 7.5 },
 };
 
-const VARS = { total: 'cloud_cover', low: 'cloud_cover_low', mid: 'cloud_cover_mid', high: 'cloud_cover_high', w850: 'wind_speed_850hPa', w500: 'wind_speed_500hPa' };
+const VARS = {
+  total: 'cloud_cover', low: 'cloud_cover_low', mid: 'cloud_cover_mid', high: 'cloud_cover_high',
+  w850: 'wind_speed_850hPa', w500: 'wind_speed_500hPa', w200: 'wind_speed_200hPa', w10: 'wind_speed_10m', rh: 'relative_humidity_2m',
+};
 const LOW_KM = 1.5, MID_KM = 5, HIGH_KM = 9;
 
 const ymd = (d) => d.toISOString().slice(0, 10);
@@ -43,7 +46,7 @@ export function parseEnsemble(json, model, fetchedAt = new Date()) {
     for (const [key, name] of Object.entries(VARS)) {
       const arr = h[name + suf];
       mem[key] = arr ? round(arr, key.startsWith('w') ? 1 : 0) : null;
-      if (arr && arr.some((v) => v !== null)) any = true;
+      if (arr && ['total', 'low', 'mid', 'high'].includes(key) && arr.some((v) => v !== null)) any = true;
     }
     if (any) members.push(mem);
   }
@@ -137,4 +140,10 @@ export function ensembleAt(snap, tMs) {
   const q = (p) => fs[Math.min(fs.length - 1, Math.max(0, Math.round(p * (fs.length - 1))))];
   const highs = snap.members.map((_, m) => (sampleMember(snap, m, tMs).high ?? 0) / 100);
   return { mean: fs.reduce((a, b) => a + b, 0) / fs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), high: highs.reduce((a, b) => a + b, 0) / highs.length, members: fs.length };
+}
+
+// Ensemble median of one variable at a time (null if no member has it).
+export function ensembleMedian(snap, tMs, key) {
+  const v = snap.members.map((_, m) => sampleMember(snap, m, tMs)[key]).filter((x) => x !== null && x !== undefined).sort((a, b) => a - b);
+  return v.length ? v[Math.floor(v.length / 2)] : null;
 }
