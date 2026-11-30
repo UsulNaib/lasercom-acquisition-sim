@@ -121,3 +121,7 @@ td.win { font-weight: 700; }
 .parttools select.mini { font-size: 12px; padding: 2px 4px; max-width: 200px; }
 .wxbox .row { display: flex; gap: 6px; }
 .note.autoinfo { background: #f3f8f1; border-left: 3px solid var(--good); padding: 6px 8px; border-radius: 4px; color: var(--text); }
+.dtrow { align-items: center; margin-top: 4px; }
+.dtrow input[type=datetime-local] { flex: 1 1 auto; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: #fff; font-size: 13px; }
+.dtrow .unit { font-size: 11px; }
+.dtrow select.mini { font-size: 12px; padding: 3px 4px; width: auto; flex: 0 0 auto; }

@@ -111,6 +111,41 @@ function refreshPassList() {
   }
 }
 
+// ---- calendar picker for the search start (values are UTC, the picker shows them as entered)
+function dateTimePicker(f, textInput) {
+  const row = document.createElement('div');
+  row.className = 'row dtrow';
+  const pick = document.createElement('input');
+  pick.type = 'datetime-local';
+  pick.step = 60;
+  pick.setAttribute('aria-label', 'Search start date and time (UTC)');
+  const toPicker = () => {
+    const d = new Date((textInput.value || '').trim());
+    pick.value = isNaN(d) ? '' : d.toISOString().slice(0, 16);
+  };
+  toPicker();
+  pick.addEventListener('change', () => {
+    if (!pick.value) return;
+    textInput.value = `${pick.value}:00Z`; // interpret the picked wall time as UTC
+    onFieldChange(f, textInput);
+  });
+  textInput.addEventListener('change', toPicker);
+  textInput._syncPicker = toPicker;
+  const quick = document.createElement('select');
+  quick.className = 'mini';
+  quick.innerHTML = '<option value="">Quick…</option><option value="0">Today 00:00</option><option value="1">Tomorrow 00:00</option><option value="2">In 2 days</option><option value="7">In 1 week</option><option value="14">In 2 weeks</option>';
+  quick.addEventListener('change', () => {
+    if (quick.value === '') return;
+    const d = new Date(); d.setUTCHours(0, 0, 0, 0); d.setUTCDate(d.getUTCDate() + Number(quick.value));
+    textInput.value = d.toISOString().slice(0, 19) + 'Z';
+    onFieldChange(f, textInput); toPicker();
+    quick.value = '';
+  });
+  const utc = document.createElement('span'); utc.className = 'unit'; utc.textContent = 'UTC';
+  row.append(pick, utc, quick);
+  return row;
+}
+
 // ---- automatic atmosphere from pass + forecast
 function selectedPass() {
   if (cfg.scenario.linkType !== 'S2G' || cfg.scenario.geometryMode !== 'tle') return null;
@@ -389,10 +424,11 @@ function fieldEl(f) {
       btn.onclick = () => fetchTle(Number(input.value), f.target, wrap);
     } else {
       btn.textContent = 'Now';
-      btn.onclick = () => { input.value = new Date().toISOString().slice(0, 19) + 'Z'; onFieldChange(f, input); };
+      btn.onclick = () => { input.value = new Date().toISOString().slice(0, 19) + 'Z'; onFieldChange(f, input); if (input._syncPicker) input._syncPicker(); };
     }
     row.appendChild(btn);
     wrap.appendChild(row);
+    if (f.path === 'scenario.startTimeUtc') wrap.appendChild(dateTimePicker(f, input));
     const note = document.createElement('div'); note.className = 'note'; wrap.appendChild(note);
     if (f.type === 'norad') note.textContent = tleNote(f.target);
   } else wrap.appendChild(input);
