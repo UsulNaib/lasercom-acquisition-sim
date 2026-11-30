@@ -33,7 +33,8 @@ export function autoAtmosphere(gs, ctx) {
   const wg = day ? 0.8 : 0.5;
   const vEff = Math.pow(wg * Math.pow(vg, 5 / 3) + (1 - wg) * Math.pow(vj, 5 / 3), 3 / 5);
   const fG = 0.427 * vEff / (r0 / 100);
-  explain.push(`${ctx.wind10 != null ? 'forecast' : 'assumed'} winds ${vg.toFixed(0)} m/s near ground, ${vj.toFixed(0)} m/s at 200 hPa → fG ${fG.toFixed(0)} Hz`);
+  const where = ctx.stationLevel ? `at station height ${Math.round(altKm * 1000)} m` : 'near ground';
+  explain.push(`${ctx.wind10 != null ? 'forecast' : 'assumed'} winds ${vg.toFixed(0)} m/s ${where}, ${vj.toFixed(0)} m/s at 200 hPa → fG ${fG.toFixed(0)} Hz`);
 
   // Isoplanatic angle θ0 = 0.314 r0 / h_eff (turbulence-weighted height; lower by day).
   const hEff = day ? 3000 : 5000;
@@ -46,7 +47,7 @@ export function autoAtmosphere(gs, ctx) {
   // Clear-sky loss at 1550 nm: falls with site altitude, haze adds loss at high humidity.
   const rh = ctx.rh;
   const att = 1.0 * Math.exp(-altKm / 1.5) + 0.1 + (rh != null ? 0.5 * clamp((rh - 80) / 20, 0, 1) : 0);
-  explain.push(`clear-sky loss ${att.toFixed(2)} dB${rh != null ? ` (RH ${rh.toFixed(0)}%)` : ''}`);
+  explain.push(`clear-sky loss ${att.toFixed(2)} dB${rh != null ? ` (RH ${rh.toFixed(0)}% ${ctx.stationLevel ? 'at station height' : 'at 2 m'})` : ''}`);
 
   // Sky background in daytime raises the ground sensor thresholds.
   const sky = day ? 6 + 6 * Math.sin(Math.min(90, sunEl) * Math.PI / 180) : 0;

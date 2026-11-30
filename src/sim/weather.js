@@ -4,6 +4,13 @@
 // Response format (Open-Meteo source, ForecastApiResult): member 0 is "<var>", further members are
 // "<var>_member01", "<var>_member02", ...  Generic model names (ecmwf_ifs025, icon_seamless, gfs025,
 // gem_global) are remapped by the ensemble endpoint to their ensemble domains.
+// The station altitude is sent as `elevation`: Open-Meteo then picks the terrain-optimised grid cell
+// (closest model terrain height) – important on mountain sites such as Tenerife.
+//
+// Clouds relative to the station: with pressure-level data (cloud cover per level, derived by
+// Open-Meteo from relative humidity with the Sundqvist scheme, plus geopotential heights) only the
+// levels at or above the station count. Without it, the low layer (0–3 km) is scaled by the part of
+// it that lies above the station.
 
 export const WEATHER_MODELS = {
   ecmwf_ifs025: { label: 'ECMWF IFS ensemble 0.25° (51 members, 15 days)', days: 15 },
@@ -16,28 +23,40 @@ const VARS = {
   total: 'cloud_cover', low: 'cloud_cover_low', mid: 'cloud_cover_mid', high: 'cloud_cover_high',
   w850: 'wind_speed_850hPa', w500: 'wind_speed_500hPa', w200: 'wind_speed_200hPa', w10: 'wind_speed_10m', rh: 'relative_humidity_2m',
 };
+export const CLOUD_LEVELS = [1000, 925, 850, 700, 600, 500, 400, 300, 250, 200]; // hPa
+const MET_LEVELS = [1000, 925, 850, 700, 600, 500];                                // rh + wind for station level
 const LOW_KM = 1.5, MID_KM = 5, HIGH_KM = 9;
 
 const ymd = (d) => d.toISOString().slice(0, 10);
 
-export function forecastUrl(lat, lon, model, start, end) {
+export function forecastUrl(lat, lon, model, start, end, elevationM) {
+  const hourly = [
+    ...Object.values(VARS),
+    ...CLOUD_LEVELS.map((l) => `cloud_cover_${l}hPa`),
+    ...CLOUD_LEVELS.map((l) => `geopotential_height_${l}hPa`),
+    ...MET_LEVELS.map((l) => `relative_humidity_${l}hPa`),
+    ...MET_LEVELS.filter((l) => l !== 850 && l !== 500).map((l) => `wind_speed_${l}hPa`),
+  ];
   const q = new URLSearchParams({
     latitude: lat.toFixed(4), longitude: lon.toFixed(4),
-    hourly: Object.values(VARS).join(','), models: model,
+    hourly: hourly.join(','), models: model,
     wind_speed_unit: 'ms', timeformat: 'unixtime',
     start_date: ymd(start), end_date: ymd(end),
   });
+  if (Number.isFinite(elevationM)) q.set('elevation', String(Math.round(elevationM)));
   return `https://ensemble-api.open-meteo.com/v1/ensemble?${q}`;
 }
 
+const round = (arr, d) => arr.map((v) => (v === null || v === undefined ? null : +(+v).toFixed(d)));
+const hasData = (arr) => Array.isArray(arr) && arr.some((v) => v !== null && v !== undefined);
+
 // Turn the API response into a compact snapshot that is stored in the configuration JSON.
-export function parseEnsemble(json, model, fetchedAt = new Date()) {
+export function parseEnsemble(json, model, fetchedAt = new Date(), stationAltM = null) {
   if (!json || json.error) throw new Error(json && json.reason ? `Open-Meteo: ${json.reason}` : 'Empty response from Open-Meteo');
   const h = json.hourly;
   if (!h || !Array.isArray(h.time) || !h.time.length) throw new Error('Open-Meteo response has no hourly data');
   let nMembers = 1;
   for (const k of Object.keys(h)) { const m = /_member(\d+)$/.exec(k); if (m) nMembers = Math.max(nMembers, +m[1] + 1); }
-  const round = (arr, d) => arr.map((v) => (v === null || v === undefined ? null : +(+v).toFixed(d)));
   const members = [];
   for (let m = 0; m < nMembers; m++) {
     const suf = m === 0 ? '' : `_member${String(m).padStart(2, '0')}`;
@@ -45,15 +64,32 @@ export function parseEnsemble(json, model, fetchedAt = new Date()) {
     let any = false;
     for (const [key, name] of Object.entries(VARS)) {
       const arr = h[name + suf];
-      mem[key] = arr ? round(arr, key.startsWith('w') ? 1 : 0) : null;
-      if (arr && ['total', 'low', 'mid', 'high'].includes(key) && arr.some((v) => v !== null)) any = true;
+      mem[key] = hasData(arr) ? round(arr, key.startsWith('w') ? 1 : 0) : null;
+      if (mem[key] && ['total', 'low', 'mid', 'high'].includes(key)) any = true;
     }
+    const pl = { cc: {}, rh: {}, ws: {} };
+    let anyPl = false;
+    for (const l of CLOUD_LEVELS) { const a = h[`cloud_cover_${l}hPa${suf}`]; if (hasData(a)) { pl.cc[l] = round(a, 0); anyPl = true; } }
+    for (const l of MET_LEVELS) {
+      const r = h[`relative_humidity_${l}hPa${suf}`]; if (hasData(r)) pl.rh[l] = round(r, 0);
+      const w = h[`wind_speed_${l}hPa${suf}`]; if (hasData(w)) pl.ws[l] = round(w, 1);
+    }
+    if (mem.w850 && !pl.ws[850]) pl.ws[850] = mem.w850;
+    if (mem.w500 && !pl.ws[500]) pl.ws[500] = mem.w500;
+    if (anyPl) { mem.pl = pl; any = true; }
     if (any) members.push(mem);
   }
   if (!members.length) throw new Error('Open-Meteo returned no cloud data for this model and location');
+  // Heights of the pressure levels (control member; the spread between members is negligible here)
+  const gh = {};
+  for (const l of CLOUD_LEVELS) {
+    const a = h[`geopotential_height_${l}hPa`];
+    if (hasData(a)) gh[l] = a.map((v) => (v === null || v === undefined ? null : Math.round(v / 10) * 10));
+  }
   return {
     source: 'Open-Meteo ensemble API (CC BY 4.0)', model, fetchedUtc: fetchedAt.toISOString(),
-    lat: json.latitude, lon: json.longitude, times: h.time.map((t) => +t), members,
+    lat: json.latitude, lon: json.longitude, modelElevationM: json.elevation ?? null, stationAltM,
+    times: h.time.map((t) => +t), members, gh: Object.keys(gh).length ? gh : null,
   };
 }
 
@@ -67,83 +103,153 @@ export function snapshotCovers(snap, t0Ms, t1Ms) {
   return !!r && t0Ms >= r[0] && t1Ms <= r[1];
 }
 
+export function hasPressureLevels(snap) {
+  return !!(snap && snap.gh && snap.members.some((m) => m.pl && Object.keys(m.pl.cc).length));
+}
+
 function interp(arr, k, f) {
   if (!arr) return null;
   const a = arr[k], b = arr[Math.min(arr.length - 1, k + 1)];
-  if (a === null && b === null) return null;
-  if (a === null) return b;
-  if (b === null) return a;
+  const na = a === null || a === undefined, nb = b === null || b === undefined;
+  if (na && nb) return null;
+  if (na) return b;
+  if (nb) return a;
   return a + (b - a) * f;
+}
+
+function timeIndex(snap, tMs) {
+  const t = tMs / 1000, times = snap.times;
+  let k = 0;
+  if (t >= times[times.length - 1]) k = times.length - 1;
+  else if (t > times[0]) k = Math.max(0, Math.min(times.length - 2, Math.floor((t - times[0]) / (times[1] - times[0]))));
+  const step = times.length > 1 ? times[1] - times[0] : 3600;
+  return [k, Math.max(0, Math.min(1, (t - times[k]) / step))];
 }
 
 // Weather of member m at time tMs (linear interpolation of the hourly values).
 export function sampleMember(snap, m, tMs) {
   const mem = snap.members[m % snap.members.length];
-  const t = tMs / 1000;
-  const times = snap.times;
-  let k = 0;
-  if (t <= times[0]) k = 0;
-  else if (t >= times[times.length - 1]) k = times.length - 1;
-  else { k = Math.floor((t - times[0]) / (times[1] - times[0])); k = Math.max(0, Math.min(times.length - 2, k)); }
-  const step = times.length > 1 ? times[1] - times[0] : 3600;
-  const f = Math.max(0, Math.min(1, (t - times[k]) / step));
+  const [k, f] = timeIndex(snap, tMs);
   const out = {};
   for (const key of Object.keys(VARS)) out[key] = interp(mem[key], k, f);
+  if (mem.pl && snap.gh) {
+    out.pl = { cc: {}, rh: {}, ws: {} };
+    for (const kind of ['cc', 'rh', 'ws']) for (const [l, arr] of Object.entries(mem.pl[kind] || {})) out.pl[kind][l] = interp(arr, k, f);
+    out.gh = {};
+    for (const [l, arr] of Object.entries(snap.gh)) out.gh[l] = interp(arr, k, f);
+  }
   return out;
 }
 
-// Fraction of the sky blocked by optically thick (low + mid) cloud, random overlap of the layers.
-// Falls back to total cloud cover when a model provides no layers.
-export function blockingFraction(s) {
-  if (s.low !== null && s.mid !== null) return 1 - (1 - s.low / 100) * (1 - s.mid / 100);
-  return s.total !== null ? s.total / 100 : 0;
+/**
+ * Cloud above the station at one instant.
+ * @returns {{ thick, high, hcAboveM, windMs, method }} fractions 0–1, mean height of the blocking
+ *   cloud above the station and the wind at that height.
+ */
+export function cloudsAboveStation(s, altM, defaultWind = 10) {
+  const alt = Math.max(0, altM || 0);
+  if (s.pl && s.gh && Object.keys(s.pl.cc).length) {
+    let low = 0, mid = 0, high = 0, wsum = 0, hsum = 0, vsum = 0;
+    for (const l of CLOUD_LEVELS) {
+      const cc = s.pl.cc[l], z = s.gh[l];
+      if (cc === null || cc === undefined || z === null || z === undefined) continue;
+      if (z < alt - 150) continue; // level below the station: cloud there does not block
+      const c = Math.max(0, Math.min(100, cc)) / 100;
+      if (l >= 700) low = Math.max(low, c);
+      else if (l >= 400) mid = Math.max(mid, c);
+      else { high = Math.max(high, c); continue; }
+      const ws = s.pl.ws[l] ?? (l >= 700 ? s.w850 : s.w500) ?? defaultWind;
+      wsum += c; hsum += c * Math.max(100, z - alt); vsum += c * ws;
+    }
+    const thick = 1 - (1 - low) * (1 - mid); // maximum overlap within a deck, random between decks
+    return { thick, high, hcAboveM: wsum > 0 ? hsum / wsum : LOW_KM * 1000, windMs: wsum > 0 ? vsum / wsum : (s.w850 ?? defaultWind), method: 'levels' };
+  }
+  // Layer fallback: only the part of each layer above the station counts.
+  const lowPart = Math.max(0, Math.min(1, (3000 - alt) / 3000));
+  const midPart = Math.max(0, Math.min(1, (8000 - Math.max(alt, 3000)) / 5000));
+  let thick, lo = 0, mi = 0;
+  if (s.low !== null && s.low !== undefined && s.mid !== null && s.mid !== undefined) {
+    lo = (s.low / 100) * lowPart; mi = (s.mid / 100) * midPart; thick = 1 - (1 - lo) * (1 - mi);
+  } else thick = (s.total != null ? s.total / 100 : 0) * (alt > 1500 ? 0.5 : 1);
+  const hc = lo + mi > 0
+    ? (lo * Math.max(100, (alt + 3000) / 2 - alt) + mi * Math.max(500, MID_KM * 1000 - alt)) / (lo + mi)
+    : Math.max(300, LOW_KM * 1000 - alt);
+  const wind = lo + mi > 0 ? ((s.w850 ?? defaultWind) * lo + (s.w500 ?? defaultWind) * mi) / (lo + mi) : (s.w850 ?? defaultWind);
+  return { thick, high: (s.high ?? 0) / 100, hcAboveM: hc, windMs: wind, method: 'layers' };
+}
+
+// Relative humidity and wind at the station height (pressure levels interpolated in height);
+// stations near sea level or without level data use the 2 m / 10 m values.
+export function stationLevel(s, altM) {
+  const alt = altM || 0;
+  const pts = (kind) => (s.pl && s.gh
+    ? MET_LEVELS.map((l) => [s.gh[l], s.pl[kind][l]]).filter(([z, v]) => z != null && v != null).sort((a, b) => a[0] - b[0])
+    : []);
+  const at = (kind) => {
+    const p = pts(kind);
+    if (alt < 300 || p.length < 2 || alt < p[0][0]) return null;
+    for (let i = 0; i < p.length - 1; i++) {
+      if (alt >= p[i][0] && alt <= p[i + 1][0]) return p[i][1] + (p[i + 1][1] - p[i][1]) * (alt - p[i][0]) / (p[i + 1][0] - p[i][0]);
+    }
+    return p[p.length - 1][1];
+  };
+  const rh = at('rh'), wind = at('ws');
+  return { rh: rh ?? s.rh, wind: wind ?? s.w10, fromLevels: rh != null || wind != null };
 }
 
 const slant = (f0, secz, factor) => 1 - Math.pow(Math.max(0, 1 - Math.min(0.999, f0)), 1 + factor * (Math.min(secz, 5) - 1));
 
 /**
  * Per geometry sample (1 Hz) cloud parameters for one ensemble member:
- *   fBlock, meanBlockS: thick (low/mid) cloud blockage fraction and mean blockage duration
- *   fHigh,  meanHighS:  thin high cloud (cirrus) fraction and mean duration
+ *   fBlock, meanBlockS: thick (low/mid) cloud above the station – fraction and mean blockage duration
+ *   fHigh,  meanHighS:  thin high cloud (cirrus) – fraction and mean duration
  */
 export function weatherSeries(cfg, geom, snap, member) {
   const W = cfg.weather;
+  const alt = cfg.groundStation.altM;
   const n = geom.n;
   const t0 = Date.parse(geom.t0);
   const out = { member: member % snap.members.length, fBlock: new Float32Array(n), meanBlockS: new Float32Array(n), fHigh: new Float32Array(n), meanHighS: new Float32Array(n) };
   const size = Math.max(0.05, W.cloudSizeKm) * 1000;
+  const hHigh = Math.max(1000, HIGH_KM * 1000 - alt);
+  let c = null, s = null, cacheT = NaN;
   for (let i = 0; i < n; i++) {
-    const s = sampleMember(snap, member, t0 + i * 1000);
+    const tMs = t0 + i * 1000;
+    if (!(Math.abs(tMs - cacheT) < 60e3)) { s = sampleMember(snap, member, tMs); c = cloudsAboveStation(s, alt, W.defaultWindMs); cacheT = tMs; }
     const el = Math.max(1, geom.elevDeg[i]);
     const sinEl = Math.sin(el * Math.PI / 180);
     const secz = 1 / sinEl;
-    const fb0 = blockingFraction(s);
-    out.fBlock[i] = slant(fb0, secz, W.slantPathFactor);
-    out.fHigh[i] = slant((s.high ?? 0) / 100, secz, W.slantPathFactor);
-    // Cloud height weighted by layer cover; speed = wind at that level combined with the sweep of the
-    // line of sight through the layer (LOS angular rate × slant distance to the layer).
-    const lo = s.low ?? 0, mi = s.mid ?? 0;
-    const hc = lo + mi > 0 ? (lo * LOW_KM + mi * MID_KM) / (lo + mi) : LOW_KM;
-    const wind = (lo + mi > 0 ? ((s.w850 ?? W.defaultWindMs) * lo + (s.w500 ?? W.defaultWindMs) * mi) / (lo + mi) : (s.w850 ?? W.defaultWindMs));
+    out.fBlock[i] = slant(c.thick, secz, W.slantPathFactor);
+    out.fHigh[i] = slant(c.high, secz, W.slantPathFactor);
+    // Speed of the cloud across the beam: wind at the cloud height combined with the sweep of the
+    // line of sight through that layer (LOS angular rate × slant distance from the station).
     const omega = (geom.rateUradS[i] || 0) * 1e-6;
-    const sweep = omega * hc * 1000 / sinEl;
-    out.meanBlockS[i] = Math.max(2, size / Math.max(0.5, Math.hypot(wind, sweep)));
-    const sweepH = omega * HIGH_KM * 1000 / sinEl;
-    out.meanHighS[i] = Math.max(2, 3 * size / Math.max(0.5, Math.hypot(s.w500 ?? W.defaultWindMs, sweepH)));
+    out.meanBlockS[i] = Math.max(2, size / Math.max(0.5, Math.hypot(c.windMs, omega * c.hcAboveM / sinEl)));
+    out.meanHighS[i] = Math.max(2, 3 * size / Math.max(0.5, Math.hypot(s.w500 ?? W.defaultWindMs, omega * hHigh / sinEl)));
   }
   return out;
 }
 
-// Ensemble summary at one instant (used to rank passes): mean blocked fraction and spread.
-export function ensembleAt(snap, tMs) {
-  const fs = snap.members.map((_, m) => blockingFraction(sampleMember(snap, m, tMs))).sort((a, b) => a - b);
+// Thick-cloud fraction above the station (no slant scaling).
+export function blockingFraction(s, altM = 0) { return cloudsAboveStation(s, altM).thick; }
+
+// Ensemble summary at one instant (used to rank passes).
+export function ensembleAt(snap, tMs, altM = 0) {
+  const cs = snap.members.map((_, m) => cloudsAboveStation(sampleMember(snap, m, tMs), altM));
+  const fs = cs.map((x) => x.thick).sort((a, b) => a - b);
   const q = (p) => fs[Math.min(fs.length - 1, Math.max(0, Math.round(p * (fs.length - 1))))];
-  const highs = snap.members.map((_, m) => (sampleMember(snap, m, tMs).high ?? 0) / 100);
-  return { mean: fs.reduce((a, b) => a + b, 0) / fs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), high: highs.reduce((a, b) => a + b, 0) / highs.length, members: fs.length };
+  return { mean: fs.reduce((a, b) => a + b, 0) / fs.length, p10: q(0.1), p50: q(0.5), p90: q(0.9), high: cs.reduce((a, x) => a + x.high, 0) / cs.length, members: fs.length, method: cs[0].method };
 }
 
 // Ensemble median of one variable at a time (null if no member has it).
 export function ensembleMedian(snap, tMs, key) {
   const v = snap.members.map((_, m) => sampleMember(snap, m, tMs)[key]).filter((x) => x !== null && x !== undefined).sort((a, b) => a - b);
   return v.length ? v[Math.floor(v.length / 2)] : null;
+}
+
+// Ensemble medians of station-level humidity and wind.
+export function ensembleStation(snap, tMs, altM) {
+  const sl = snap.members.map((_, m) => stationLevel(sampleMember(snap, m, tMs), altM));
+  const med = (vals) => { const v = vals.filter((x) => x != null).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : null; };
+  return { rh: med(sl.map((x) => x.rh)), wind: med(sl.map((x) => x.wind)), fromLevels: sl.some((x) => x.fromLevels) };
 }

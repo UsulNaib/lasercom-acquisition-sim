@@ -45,7 +45,8 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
   - a **daytime sky-background penalty** on the ground sensors, **clouds** as a random on/off blockage process (fraction, mean duration and attenuation), and clear-sky attenuation scaled with airmass.
 
   **Cloud forecast:** instead of manual cloud settings, the simulator can use a real forecast for the ground station from the [Open-Meteo](https://open-meteo.com/) **ensemble API**: ECMWF IFS (51 members), GEFS, GEM or ICON EPS. Press *Fetch forecast* after setting the search start to *Now*. The forecast is stored in the configuration JSON, so a run can be repeated with exactly the same data.
-  - Low and mid cloud are treated as blocking, with the layers overlapping randomly; high cloud is thin cirrus with a small loss.
+  - **Station altitude:** the request includes the station altitude, so Open-Meteo picks the grid point whose terrain height is closest. Cloud cover per pressure level (1000–200 hPa) and the heights of those levels are fetched, and **only cloud at or above the station counts**. A sea of clouds below a mountain observatory does not block the link. Models without level data fall back to counting the part of the low (0–3 km) and mid layers that lies above the station. Humidity and wind for the automatic atmosphere are interpolated to the station height.
+  - Cloud between 700 hPa and the station, and from 600 to 400 hPa, is treated as blocking. Within each of those two bands the levels fully overlap; the two bands overlap randomly. Above 300 hPa it is thin cirrus with a small loss.
   - The cover is raised at low elevation with a slant-path factor.
   - The mean blockage duration is cloud size ÷ speed, where the speed combines the wind at 850/500 hPa with how fast the line of sight sweeps through the cloud layer.
   - Each Monte Carlo run uses one ensemble member, so the success probability includes the forecast uncertainty.

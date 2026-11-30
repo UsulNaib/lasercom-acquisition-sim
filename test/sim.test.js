@@ -203,6 +203,7 @@ function fakeEnsemble(t0Ms, hours, members, lowPct) {
 test('Open-Meteo ensemble parsing and cloud series', async () => {
   const { parseEnsemble, weatherSeries, ensembleAt, forecastUrl, snapshotCovers } = await import('../src/sim/weather.js');
   const c = base();
+  c.groundStation.altM = 0; // sea-level station: the whole low layer counts
   const g = computeGeometry(c);
   const t0 = Date.parse(g.t0) - 3600e3;
   const snap = parseEnsemble(fakeEnsemble(t0, 6, 5, (m) => m * 20), 'ecmwf_ifs025');
@@ -225,6 +226,7 @@ test('Open-Meteo ensemble parsing and cloud series', async () => {
 test('weather forecast drives cloud blockage in the simulation', async () => {
   const { parseEnsemble } = await import('../src/sim/weather.js');
   const c = base();
+  c.groundStation.altM = 0;
   const g = computeGeometry(c);
   const t0 = Date.parse(g.t0) - 3600e3;
   c.weather.enabled = true;
@@ -253,4 +255,32 @@ test('automatic atmosphere: day worse than night, high site better, jet raises f
   assert.ok(humid.zenithAttenuationDb > night.zenithAttenuationDb);
   // values stay in typical published ranges
   assert.ok(night.r0ZenithCm >= 10 && night.r0ZenithCm <= 18 && night.greenwoodZenithHz >= 20 && night.greenwoodZenithHz <= 80);
+});
+
+test('clouds below a mountain station do not block; station-level humidity and wind', async () => {
+  const { parseEnsemble, cloudsAboveStation, sampleMember, stationLevel, forecastUrl } = await import('../src/sim/weather.js');
+  const t0 = Date.UTC(2026, 11, 1);
+  const time = [t0 / 1000, t0 / 1000 + 3600];
+  const levels = { 1000: 100, 925: 800, 850: 1500, 700: 3100, 600: 4400, 500: 5800, 400: 7500, 300: 9600, 250: 10900, 200: 12400 };
+  const hourly = { time };
+  for (const [l, z] of Object.entries(levels)) {
+    hourly[`geopotential_height_${l}hPa`] = [z, z];
+    // marine stratocumulus at 925/850 hPa (below the station), thin cirrus at 250 hPa
+    hourly[`cloud_cover_${l}hPa`] = l === '925' || l === '850' ? [100, 100] : l === '250' ? [40, 40] : [0, 0];
+    if (+l >= 500) { hourly[`relative_humidity_${l}hPa`] = +l >= 850 ? [95, 95] : [20, 20]; hourly[`wind_speed_${l}hPa`] = +l >= 850 ? [4, 4] : [12, 12]; }
+  }
+  Object.assign(hourly, { cloud_cover_low: [100, 100], cloud_cover_mid: [0, 0], cloud_cover_high: [40, 40], cloud_cover: [100, 100], relative_humidity_2m: [95, 95], wind_speed_10m: [3, 3] });
+  const snap = parseEnsemble({ latitude: 28.3, longitude: -16.5, elevation: 2100, hourly }, 'ecmwf_ifs025', new Date(), 2393);
+  const s = sampleMember(snap, 0, t0 + 1800e3);
+  const mountain = cloudsAboveStation(s, 2393);
+  assert.equal(mountain.method, 'levels');
+  assert.ok(mountain.thick < 1e-9, `thick ${mountain.thick}`);   // sea of clouds below Teide
+  assert.ok(Math.abs(mountain.high - 0.4) < 1e-9);
+  const coast = cloudsAboveStation(s, 0);
+  assert.ok(coast.thick > 0.99);                                   // same clouds block a coastal station
+  const st = stationLevel(s, 2393);
+  assert.ok(st.fromLevels && st.rh < 60 && st.wind > 8, JSON.stringify(st)); // dry, windier above the inversion
+  assert.equal(stationLevel(s, 0).rh, 95);
+  assert.match(forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(t0), new Date(t0), 2393), /elevation=2393/);
+  assert.match(forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(t0), new Date(t0), 2393), /cloud_cover_850hPa.*geopotential_height_850hPa/);
 });

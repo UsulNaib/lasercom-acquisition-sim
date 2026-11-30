@@ -6,7 +6,7 @@ import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
-import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleMedian } from '../sim/weather.js';
+import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels } from '../sim/weather.js';
 import { autoAtmosphere, AUTO_FIELDS } from '../sim/atmoauto.js';
 import * as C from './charts.js';
 
@@ -92,7 +92,7 @@ function refreshPassList() {
     let wx = '';
     const snap = cfg.weather.snapshot;
     if (snap && snapshotCovers(snap, p.tMax.getTime(), p.tMax.getTime())) {
-      const e = ensembleAt(snap, p.tMax.getTime());
+      const e = ensembleAt(snap, p.tMax.getTime(), cfg.groundStation.altM);
       wx = ` · ☁ ${Math.round(e.mean * 100)}% (${Math.round(e.p10 * 100)}–${Math.round(e.p90 * 100)})`;
     }
     o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}${wx}`;
@@ -130,9 +130,11 @@ function applyAutoAtmosphere() {
   const snap = cfg.weather.snapshot;
   if (sp && snap && snapshotCovers(snap, sp.pass.tMax.getTime(), sp.pass.tMax.getTime())) {
     const t = sp.pass.tMax.getTime();
-    ctx.wind10 = ensembleMedian(snap, t, 'w10') ?? ensembleMedian(snap, t, 'w850');
+    const st = ensembleStation(snap, t, cfg.groundStation.altM);
+    ctx.wind10 = st.wind;
+    ctx.rh = st.rh;
+    ctx.stationLevel = st.fromLevels;
     ctx.wind200 = ensembleMedian(snap, t, 'w200');
-    ctx.rh = ensembleMedian(snap, t, 'rh');
     src += ', ensemble-median forecast';
   }
   const { values, explain } = autoAtmosphere(cfg.groundStation, ctx);
@@ -161,7 +163,12 @@ function updateWeatherNote(msg, isErr) {
   const snap = cfg.weather.snapshot;
   if (!snap) { note.textContent = 'No forecast loaded. Set "Search start" to Now (with a fresh TLE), then fetch.'; return; }
   const r = snapshotRange(snap);
-  note.textContent = `${WEATHER_MODELS[snap.model]?.label || snap.model}: ${snap.members.length} members, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. Weather data by Open-Meteo.com (CC BY 4.0).`;
+  const lv = hasPressureLevels(snap)
+    ? `Clouds counted only above the station (${cfg.groundStation.altM} m) using ${Object.keys(snap.gh).length} pressure levels.`
+    : `No pressure-level clouds for this model: only the part of the low/mid layers above ${cfg.groundStation.altM} m is counted.`;
+  const cell = snap.modelElevationM != null ? ` Grid point at ${Math.round(snap.modelElevationM)} m.` : '';
+  const stale = snap.stationAltM != null && Math.abs(snap.stationAltM - cfg.groundStation.altM) > 50 ? ' Station altitude changed since the fetch – fetch again.' : '';
+  note.textContent = `${WEATHER_MODELS[snap.model]?.label || snap.model}: ${snap.members.length} members, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. ${lv}${cell}${stale} Weather data by Open-Meteo.com (CC BY 4.0).`;
 }
 
 async function fetchWeather() {
@@ -174,10 +181,10 @@ async function fetchWeather() {
     if (start.getTime() > now + model.days * 86400e3) throw new Error(`The search start is beyond the ${model.days}-day range of this model.`);
     const end = new Date(Math.min(start.getTime() + (days + 1) * 86400e3, now + model.days * 86400e3));
     updateWeatherNote('Fetching the ensemble forecast from Open-Meteo…');
-    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end));
+    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end, cfg.groundStation.altM));
     const json = await res.json().catch(() => null);
     if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
-    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model);
+    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model, new Date(), cfg.groundStation.altM);
     if (!cfg.weather.enabled) cfg.weather.enabled = true;
     applyAutoAtmosphere();
     store();
