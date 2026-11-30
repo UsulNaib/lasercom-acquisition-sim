@@ -3,6 +3,7 @@
 // Each terminal runs its own copy of the state machine on its own (imperfect) clock.
 // There is no side channel: the terminals only interact through the light they send.
 import { makeRng, ouStep } from './rng.js';
+import { atmosphereAt, spreadDivergence } from './atmosphere.js';
 
 export const ST = { OFF: 0, STANDBY: 2, P1A: 3, P1B: 4, P2: 5, FA: 6, COMM: 7, STOP: 8, PREP: 9, INHIBIT: 10 };
 export const ST_NAME = {
@@ -19,10 +20,6 @@ export function tleErrorKm(eph, ageDays) {
   return eph.tleErrAtEpochKm + eph.tleErrGrowthKmPerDay * a + eph.tleErrGrowthKmPerDay2 * a * a;
 }
 
-function airmass(elDeg) {
-  const e = Math.max(1, elDeg);
-  return 1 / (Math.sin(e * Math.PI / 180) + 0.50572 * Math.pow(e + 6.07995, -1.6364));
-}
 
 function spiralOffset(tau, v, sep, phase0, out) {
   const r = Math.sqrt(Math.max(0, sep * v * tau / Math.PI));
@@ -101,6 +98,18 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
 
   // fading processes (unit-variance normalised log-irradiance), uplink = into A from ground B
   let fadeUp = rng.normal(), fadeDown = rng.normal();
+  // S2G turbulence processes (unit variance, scaled per step): uplink beam wander, downlink AoA residual
+  let bwX = rng.normal(), bwY = rng.normal(), aoX = rng.normal(), aoY = rng.normal();
+  const ground = isS2G ? B : null; // in S2G terminal B is the ground station
+  let atmCacheI = -1, aq = null;
+  // Cloud blockage: alternating renewal process (exponential clear / blocked durations)
+  const cloudF = isS2G ? Math.min(0.99, Math.max(0, atm.cloudCoverFraction || 0)) : 0;
+  const cloudBlockMean = Math.max(0.1, atm.cloudMeanBlockS || 30);
+  const cloudClearMean = cloudF > 0 ? cloudBlockMean * (1 - cloudF) / cloudF : Infinity;
+  let cloudy = cloudF > 0 && rng.uniform() < cloudF;
+  const expDraw = (m) => -m * Math.log(1 - rng.uniform());
+  let cloudSwitchT = cloudF > 0 ? expDraw(cloudy ? cloudBlockMean : cloudClearMean) : Infinity;
+  let cloudTime = 0;
 
   // outputs
   const stateA = new Uint8Array(n), stateB = new Uint8Array(n), linkUp = new Uint8Array(n);
@@ -112,6 +121,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     seg: { A: [], B: [] }, hits: [], scan: { A: [], B: [] }, prx: { A: [], B: [] }, perr: { A: [], B: [] },
     clock: { A: A.clockOffset, B: B.clockOffset }, ephErrKm: { A: [A.ephAlongKm, A.ephCrossKm], B: [B.ephAlongKm, B.ephCrossKm] },
     bias: { A: [A.biasX, A.biasY], B: [B.biasX, B.biasY] },
+    clouds: [[0, cloudy ? 1 : 0]],
   } : null;
   let nextTraceSample = 0;
   const scanTraceMax = 60000;
@@ -191,6 +201,13 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     const w = geom.rateUradS[i] + (geom.rateUradS[j] - geom.rateUradS[i]) * f;
     const el = isS2G ? geom.elevDeg[i] + (geom.elevDeg[j] - geom.elevDeg[i]) * f : 90;
     const viol = { A: geom.violA[i], B: geom.violB[i] };
+    if (isS2G && i !== atmCacheI) { aq = atmosphereAt(atm, el, cfg.terminals.B, geom.paaUrad[i]); atmCacheI = i; }
+    const daySky = isS2G && geom.sunElevDeg[i] > 0 ? (atm.daySkyPenaltyDb || 0) : 0;
+    while (t >= cloudSwitchT) {
+      cloudy = !cloudy;
+      if (trace) tr.clouds.push([cloudSwitchT, cloudy ? 1 : 0]);
+      cloudSwitchT += expDraw(cloudy ? cloudBlockMean : cloudClearMean);
+    }
 
     // ---------------- state machine transitions (per terminal, on its own clock)
     for (const X of term) {
@@ -241,6 +258,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
       const jit = X.T.pointingJitterUrad;
       X.eX = X.eSX + (jit > 0 ? jit * rng.normal() : 0);
       X.eY = X.eSY + (jit > 0 ? jit * rng.normal() : 0);
+      if (X === ground && X.locked) { X.eX += aq.aoaResidual * aoX; X.eY += aq.aoaResidual * aoY; }
       X.txOn = false; X.rxOn = false; X.scanning = false; X.sensor = 0;
       let cone = 0;
       switch (X.state) {
@@ -271,6 +289,10 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
         default: break;
       }
       X.txErrX = X.eX + X.paaX; X.txErrY = X.eY + X.paaY;
+      if (X === ground) { // uplink beam wander (pre-compensated only while tracking the downlink)
+        const sw = X.locked ? aq.wanderTracked : aq.wanderFull;
+        X.txErrX += sw * bwX; X.txErrY += sw * bwY;
+      }
       X.cone = cone;
       if (X.scanning && cone > 0) {
         let tau = L - X.scanStartL;
@@ -283,18 +305,17 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     }
 
     // ---------------- received power
-    const am = isS2G ? airmass(el) : 0;
-    const atmDb = isS2G ? atm.zenithAttenuationDb * am : 0;
+    const atmDb = isS2G ? aq.attenuationDb + (cloudy ? (atm.cloudAttenuationDb ?? 40) : 0) : 0;
     for (const X of term) {
       const Y = X.partner; // transmitter
       if (!Y.txOn || !X.rxOn) { X.prxDbm = -Infinity; continue; }
-      const wRad = Y.txDivUrad * 0.5e-6;
+      const div = Y === ground ? spreadDivergence(Y.txDivUrad, aq.seeingFullUrad) : Y.txDivUrad;
+      const wRad = div * 0.5e-6;
       const Rm = R * 1000;
-      const theta = Math.hypot(Y.txErrX, Y.txErrY) / (Y.txDivUrad * 0.5);
+      const theta = Math.hypot(Y.txErrX, Y.txErrY) / (div * 0.5);
       let fadeDb = 0;
       if (isS2G) {
-        const zen = X.id === 'A' ? atm.scintIndexUplinkZenith : atm.scintIndexDownlinkZenith;
-        const s2 = Math.min(3, zen * Math.pow(am, 11 / 6));
+        const s2 = X.id === 'A' ? aq.sI2Up : aq.sI2Down;
         const sl = Math.sqrt(Math.log(1 + s2));
         const xf = X.id === 'A' ? fadeUp : fadeDown;
         fadeDb = LN10_10 * (-0.5 * sl * sl + sl * xf);
@@ -331,9 +352,11 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
       const T = X.T;
       const eMag = Math.hypot(X.eX, X.eY);
       const p = X.prxDbm;
+      const pen = X === ground ? daySky : 0;            // sky background raises detection thresholds
+      const couple = X === ground ? aq.couplingLossDb : 0; // loss into the data receiver
       if (X.sensor === 1) { // acquisition sensor
         const inFov = eMag < T.acqFovUrad / 2;
-        if (inFov && p >= T.acqSensitivityDbm) {
+        if (inFov && p >= T.acqSensitivityDbm + pen) {
           if (X.armed) {
             X.armed = false; X.hits++;
             const nx = rng.gauss(T.centroidAcqUrad), ny = rng.gauss(T.centroidAcqUrad);
@@ -343,13 +366,13 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
             if (X.scanning) X.scanStartL = L; // restart own spiral on the reduced cone
             if (trace) tr.hits.push([t, X.id, X.state, p]);
           }
-          if (X.state === ST.P2 && Math.hypot(X.eSX, X.eSY) < T.fineFovUrad / 2 && p >= T.fineSensitivityDbm) {
+          if (X.state === ST.P2 && Math.hypot(X.eSX, X.eSY) < T.fineFovUrad / 2 && p >= T.fineSensitivityDbm + pen) {
             enter(X, ST.FA, L, t);
           }
-        } else if (p < T.acqSensitivityDbm) X.armed = true;
+        } else if (p < T.acqSensitivityDbm + pen) X.armed = true;
       } else if (X.sensor >= 2) { // fine sensor: closed-loop tracking
         const inFov = eMag < T.fineFovUrad / 2;
-        const sees = inFov && p >= T.fineSensitivityDbm;
+        const sees = inFov && p >= T.fineSensitivityDbm + pen;
         if (sees) {
           const a = Math.exp(-dt / Math.max(1e-4, T.trackLoopTimeMs / 1000));
           const ns = T.trackResidualUrad * Math.sqrt(1 - a * a);
@@ -359,7 +382,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
           X.locked = true;
           X.lastTrackL = L;
         } else X.locked = false;
-        const good = sees && p >= T.trackSensitivityDbm;
+        const good = sees && p - couple >= T.trackSensitivityDbm;
         if (X.state === ST.FA) {
           X.stableS = good ? X.stableS + dt : 0;
           if (X.stableS >= pat.stableTimeS) enter(X, ST.COMM, L, t);
@@ -406,9 +429,11 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     // ---------------- advance random processes
     for (const X of term) X.txFadeDb = ouStep(X.txFadeDb, dt, X.T.txPowerCorrTimeS, X.T.txPowerFluctDb, rng);
     if (isS2G) {
-      const tauA = atm.scintCorrTimeMs / 1000;
-      fadeUp = ouStep(fadeUp, dt, tauA, 1, rng);
-      fadeDown = ouStep(fadeDown, dt, tauA, 1, rng);
+      fadeUp = ouStep(fadeUp, dt, aq.tau0, 1, rng);
+      fadeDown = ouStep(fadeDown, dt, aq.tau0, 1, rng);
+      bwX = ouStep(bwX, dt, aq.wanderTau, 1, rng); bwY = ouStep(bwY, dt, aq.wanderTau, 1, rng);
+      aoX = ouStep(aoX, dt, aq.aoaTau, 1, rng); aoY = ouStep(aoY, dt, aq.aoaTau, 1, rng);
+      if (cloudy) cloudTime += dt;
     }
     t += dt;
   }
@@ -420,7 +445,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     run: runIndex, tStart: isFinite(tStart) ? tStart : null,
     firstLinkT, acqTime: firstLinkT !== null && isFinite(tStart) ? firstLinkT - tStart : null,
     linkUps, commTime, validTime, availability: validTime > 0 ? commTime / validTime : 0,
-    attempts, hits: { A: A.hits, B: B.hits },
+    attempts, hits: { A: A.hits, B: B.hits }, cloudTime,
     stateA, stateB, linkUp,
     trace: tr, sigmaClockMax,
   };

@@ -119,3 +119,4 @@ td.win { font-weight: 700; }
 @media (max-width: 700px) { .topbar { position: static; } }
 .parttools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; margin: 2px 0 6px; background: #f6f8fb; border-radius: 6px; font-size: 11px; }
 .parttools span { flex: 1 1 160px; }
+.parttools select.mini { font-size: 12px; padding: 2px 4px; max-width: 200px; }

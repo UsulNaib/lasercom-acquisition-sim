@@ -11,10 +11,22 @@
     "maxElevationDeg": 88
   },
   "atmosphere": {
+    "wavelengthNm": 1550,
     "zenithAttenuationDb": 1,
+    "r0ZenithCm": 10,
+    "greenwoodZenithHz": 40,
+    "theta0ZenithUrad": 8,
     "scintIndexUplinkZenith": 0.3,
     "scintIndexDownlinkZenith": 0.05,
-    "scintCorrTimeMs": 5
+    "uplinkBeamWander": true,
+    "uplinkBeamSpread": true,
+    "uplinkPrecompensation": true,
+    "rxCoupling": "direct",
+    "aoStrehl": 0.5,
+    "daySkyPenaltyDb": 0,
+    "cloudCoverFraction": 0,
+    "cloudMeanBlockS": 30,
+    "cloudAttenuationDb": 40
   },
   "terminal": {
     "name": "Optical ground station",
@@ -25,6 +37,7 @@
     "commDivergenceUrad": 60,
     "rxApertureM": 0.4,
     "rxLossDb": 3,
+    "txApertureM": 0.1,
     "acqSensitivityDbm": -60,
     "fineSensitivityDbm": -55,
     "trackSensitivityDbm": -50,

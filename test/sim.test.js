@@ -154,3 +154,32 @@ test('space terminal and ground station files round-trip separately', async () =
   delete sp.terminal.txPowerFluctDb; // partial files are filled from defaults
   assert.equal(importSpaceTerminal(d, 'B', sp).terminals.B.txPowerFluctDb, DEFAULT_CONFIG.terminals.A.txPowerFluctDb);
 });
+
+test('atmosphere scaling: r0, fG and θ0 follow Kolmogorov laws', async () => {
+  const { atmosphereAt } = await import('../src/sim/atmosphere.js');
+  const atm = { ...DEFAULT_CONFIG.atmosphere, wavelengthNm: 500 };
+  const gt = DEFAULT_CONFIG.terminals.B;
+  const z = atmosphereAt(atm, 90, gt);
+  assert.ok(Math.abs(z.r0Cm - atm.r0ZenithCm) < 1e-9 && Math.abs(z.fG - atm.greenwoodZenithHz) < 1e-9);
+  const low = atmosphereAt(atm, 30, gt); // sec z = 2
+  assert.ok(Math.abs(low.r0Cm / z.r0Cm - Math.pow(2, -3 / 5)) < 1e-9);
+  assert.ok(Math.abs(low.fG / z.fG - Math.pow(2, 3 / 5)) < 1e-9);
+  const ir = atmosphereAt({ ...atm, wavelengthNm: 1550 }, 90, gt);
+  assert.ok(Math.abs(ir.r0Cm / z.r0Cm - Math.pow(3.1, 6 / 5)) < 1e-9);
+  assert.ok(low.wanderFull > z.wanderFull && low.sI2Up > z.sI2Up);
+});
+
+test('strong turbulence and clouds degrade the space-ground link', () => {
+  const calm = base();
+  Object.assign(calm.atmosphere, { r0ZenithCm: 20, greenwoodZenithHz: 20, scintIndexUplinkZenith: 0.05 });
+  const sCalm = quick(calm, 8);
+  const cloudy = base();
+  Object.assign(cloudy.atmosphere, { cloudCoverFraction: 0.5, cloudMeanBlockS: 15 });
+  const sCloud = quick(cloudy, 8);
+  assert.ok(sCloud.meanAvailability < sCalm.meanAvailability, `${sCloud.meanAvailability} vs ${sCalm.meanAvailability}`);
+  const fiber = base();
+  Object.assign(fiber.atmosphere, { r0ZenithCm: 2, rxCoupling: 'smf' });
+  fiber.terminals.B.trackSensitivityDbm = -20;
+  const sFib = quick(fiber, 4);
+  assert.ok(sFib.meanAvailability < sCalm.meanAvailability);
+});

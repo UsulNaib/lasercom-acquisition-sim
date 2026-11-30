@@ -17,6 +17,7 @@ function terminal(overrides) {
     commDivergenceUrad: 25,
     rxApertureM: 0.08,
     rxLossDb: 3,
+    txApertureM: 0.08,
     acqSensitivityDbm: -60,
     fineSensitivityDbm: -55,
     trackSensitivityDbm: -50,
@@ -90,11 +91,24 @@ export const DEFAULT_CONFIG = {
     earthGrazingAltKm: 80,
   },
   atmosphere: {
+    wavelengthNm: 1550,
     zenithAttenuationDb: 1.0,
-    scintIndexUplinkZenith: 0.3,
+    r0ZenithCm: 10,              // Fried parameter at 500 nm, zenith
+    greenwoodZenithHz: 40,       // Greenwood frequency at 500 nm, zenith
+    theta0ZenithUrad: 8,         // isoplanatic angle at 500 nm, zenith
+    scintIndexUplinkZenith: 0.3, // at the operating wavelength
     scintIndexDownlinkZenith: 0.05,
-    scintCorrTimeMs: 5,
+    uplinkBeamWander: true,
+    uplinkBeamSpread: true,
+    uplinkPrecompensation: true,
+    rxCoupling: 'direct',        // 'direct' | 'smf' | 'smfAO'
+    aoStrehl: 0.5,
+    daySkyPenaltyDb: 0,
+    cloudCoverFraction: 0,
+    cloudMeanBlockS: 30,
+    cloudAttenuationDb: 40,
   },
+
   ephemeris: {
     tleErrAtEpochKm: 0.5,
     tleErrGrowthKmPerDay: 1.0,
@@ -122,9 +136,9 @@ export const DEFAULT_CONFIG = {
     acqTimeRequirementS: 100,
   },
   terminals: {
-    A: terminal({ name: 'LEO satellite OCT', mountAxis: 'nadir', forHalfAngleDeg: 65, usesTleForPartner: false, maxTrackRateDegS: 3 }),
+    A: terminal({ name: 'LEO satellite OCT', mountAxis: 'nadir', forHalfAngleDeg: 65, usesTleForPartner: false, maxTrackRateDegS: 3, trackSensitivityDbm: -38, fineSensitivityDbm: -45 }),
     B: terminal({
-      name: 'Optical ground station', txPowerW: 2, rxApertureM: 0.4, acqDivergenceUrad: 800, commDivergenceUrad: 60,
+      name: 'Optical ground station', txPowerW: 2, rxApertureM: 0.4, txApertureM: 0.1, acqDivergenceUrad: 800, commDivergenceUrad: 60,
       mountAxis: 'zenith', forHalfAngleDeg: 90, usesTleForPartner: true, pointingBiasUrad: 30,
       maxTrackRateDegS: 5, clockSyncSigmaMs: 0.5, sunExclusionDeg: 15, acqFovUrad: 8000,
     }),
@@ -183,6 +197,7 @@ function terminalFields(id) {
     { path: p + 'acqDivergenceUrad', label: 'Acq. beam divergence (1/e² full)', unit: 'µrad' },
     { path: p + 'commDivergenceUrad', label: 'Comm beam divergence (1/e² full)', unit: 'µrad' },
     { path: p + 'paaErrorUrad', label: 'Point-ahead error (1σ)', unit: 'µrad' },
+    { path: p + 'txApertureM', label: 'Tx aperture diameter', unit: 'm', step: 0.01 },
     { group: 'Receiver' },
     { path: p + 'rxApertureM', label: 'Rx aperture diameter', unit: 'm', step: 0.01 },
     { path: p + 'rxLossDb', label: 'Rx optical losses', unit: 'dB', step: 0.5 },
@@ -262,10 +277,31 @@ export const SCHEMA = [
       { path: 'groundStation.altM', label: 'Altitude', unit: 'm' },
       { path: 'groundStation.minElevationDeg', label: 'Min elevation', unit: 'deg' },
       { path: 'groundStation.maxElevationDeg', label: 'Max elevation (keyhole)', unit: 'deg' },
-      { path: 'atmosphere.zenithAttenuationDb', label: 'Atmospheric loss at zenith', unit: 'dB', step: 0.1 },
-      { path: 'atmosphere.scintIndexUplinkZenith', label: 'Uplink scintillation index σI² (zenith)', step: 0.01 },
-      { path: 'atmosphere.scintIndexDownlinkZenith', label: 'Downlink scintillation index σI² (zenith)', step: 0.01 },
-      { path: 'atmosphere.scintCorrTimeMs', label: 'Scintillation correlation time', unit: 'ms' },
+    ],
+  },
+  {
+    id: 'atm', title: 'Atmosphere (space–ground)', show: isS2G, fields: [
+      { path: 'atmosphere.wavelengthNm', label: 'Operating wavelength', unit: 'nm' },
+      { path: 'atmosphere.zenithAttenuationDb', label: 'Clear-sky loss at zenith', unit: 'dB', step: 0.1 },
+      { group: 'Turbulence (zenith, 500 nm reference)' },
+      { path: 'atmosphere.r0ZenithCm', label: 'Fried parameter r0', unit: 'cm', step: 0.5 },
+      { path: 'atmosphere.greenwoodZenithHz', label: 'Greenwood frequency fG', unit: 'Hz' },
+      { path: 'atmosphere.theta0ZenithUrad', label: 'Isoplanatic angle θ0', unit: 'µrad', step: 0.5 },
+      { group: 'Scintillation (zenith, operating λ)' },
+      { path: 'atmosphere.scintIndexUplinkZenith', label: 'Uplink scintillation index σI²', step: 0.01 },
+      { path: 'atmosphere.scintIndexDownlinkZenith', label: 'Downlink scintillation index σI²', step: 0.01 },
+      { group: 'Uplink beam' },
+      { path: 'atmosphere.uplinkBeamWander', label: 'Beam wander', type: 'bool' },
+      { path: 'atmosphere.uplinkBeamSpread', label: 'Turbulent beam spreading', type: 'bool' },
+      { path: 'atmosphere.uplinkPrecompensation', label: 'Tip/tilt pre-compensation from downlink', type: 'bool' },
+      { group: 'Ground receiver' },
+      { path: 'atmosphere.rxCoupling', label: 'Data receiver coupling', type: 'select', options: [['direct', 'Free-space detector (no loss)'], ['smf', 'Single-mode fibre, tip/tilt only'], ['smfAO', 'Single-mode fibre with AO']] },
+      { path: 'atmosphere.aoStrehl', label: 'AO Strehl ratio', step: 0.05, show: (c) => c.atmosphere.rxCoupling === 'smfAO' },
+      { path: 'atmosphere.daySkyPenaltyDb', label: 'Daytime sky background penalty', unit: 'dB', step: 0.5 },
+      { group: 'Clouds' },
+      { path: 'atmosphere.cloudCoverFraction', label: 'Fraction of time blocked by clouds', step: 0.05, min: 0 },
+      { path: 'atmosphere.cloudMeanBlockS', label: 'Mean cloud blockage duration', unit: 's' },
+      { path: 'atmosphere.cloudAttenuationDb', label: 'Attenuation through cloud', unit: 'dB' },
     ],
   },
   {

@@ -5,6 +5,7 @@ import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, res
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
+import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
 import * as C from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -106,6 +107,7 @@ function partToolbar(secId) {
   if (secId === 'termA') { kind = 'space'; id = 'A'; }
   else if (secId === 'termB') { kind = s2g ? 'ground' : 'space'; id = 'B'; }
   else if (secId === 'gs') kind = 'ground';
+  else if (secId === 'atm') return atmToolbar();
   else return null;
   const what = kind === 'ground' ? 'ground station' : 'space terminal';
   const el = document.createElement('div');
@@ -121,6 +123,20 @@ function partToolbar(secId) {
     store(); buildForm(); refreshPassList();
     setStatus(`Imported ${what} "${escapeHtml(kind === 'ground' ? cfg.groundStation.name : cfg.terminals[id].name)}" from ${escapeHtml(fileName)}${id ? ` into terminal ${id}` : ''}.`);
   });
+  return el;
+}
+
+function atmToolbar() {
+  const el = document.createElement('div');
+  el.className = 'parttools';
+  el.innerHTML = `<span class="muted">Profile</span><select class="mini">${Object.entries(ATM_PROFILES).map(([k, p]) => `<option value="${k}">${p.label}</option>`).join('')}</select>
+    <button type="button" class="mini">Apply</button>`;
+  el.querySelector('button').onclick = () => {
+    const k = el.querySelector('select').value;
+    Object.assign(cfg.atmosphere, ATM_PROFILES[k].values);
+    store(); buildForm();
+    setStatus(`Applied atmosphere profile "${ATM_PROFILES[k].label}".`);
+  };
   return el;
 }
 
@@ -636,6 +652,29 @@ function renderGeometry(c, g) {
       { name: 'A', color: C.COLORS.s1, points: x(g.mechRateA) }, { name: 'B', color: C.COLORS.s2, points: x(g.mechRateB) },
     ], { hlines: [{ y: A.maxTrackRateDegS, label: 'A max', color: C.COLORS.s1 }, { y: B.maxTrackRateDegS, label: 'B max', color: C.COLORS.s2 }], yMin: 0 });
   }
+  if (s2g) {
+    const aq = Array.from({ length: g.n }, (_, i) => (g.elevDeg[i] > 0 ? atmosphereAt(c.atmosphere, g.elevDeg[i], B, g.paaUrad[i]) : null));
+    const pick = (fn) => aq.map((a, i) => [i, a ? fn(a) : null]);
+    const lam = c.atmosphere.wavelengthNm;
+    chart(`Fried parameter r0 at ${lam} nm [cm]`, [{ name: 'r0', color: C.COLORS.s1, points: pick((a) => a.r0Cm) }], { yMin: 0 });
+    chart(`Greenwood fG and tilt (Tyler) fT at ${lam} nm [Hz]`, [
+      { name: 'Greenwood fG', color: C.COLORS.s1, points: pick((a) => a.fG) },
+      { name: 'Tyler fT (ground rx)', color: C.COLORS.s2, points: pick((a) => a.fT) },
+    ], { yMin: 0, hlines: [{ y: aq.find(Boolean)?.fc ?? 0, label: 'tracking loop bandwidth B', color: C.COLORS.s2 }] });
+    chart('Uplink beam wander & downlink tilt, 1σ per axis [µrad]', [
+      { name: 'Uplink wander (acquisition)', color: C.COLORS.s1, points: pick((a) => a.wanderFull) },
+      { name: 'Uplink wander (tracking, pre-compensated)', color: C.COLORS.s1, dash: true, points: pick((a) => a.wanderTracked) },
+      { name: 'Downlink tilt residual at B', color: C.COLORS.s2, points: pick((a) => a.aoaResidual) },
+    ], { yMin: 0 });
+    chart('Point-ahead angle vs isoplanatic angle [µrad]', [
+      { name: 'Point-ahead angle', color: C.COLORS.s1, points: x(g.paaUrad) },
+      { name: `Isoplanatic angle θ0 at ${lam} nm`, color: C.COLORS.s2, points: pick((a) => a.theta0) },
+    ], { yMin: 0 });
+    chart('Scintillation index σI²', [
+      { name: 'Uplink', color: C.COLORS.s1, points: pick((a) => a.sI2Up) },
+      { name: 'Downlink', color: C.COLORS.s2, points: pick((a) => a.sI2Down) },
+    ], { yMin: 0 });
+  }
   chart('Range [km]', [{ name: 'Range', color: C.COLORS.s1, points: x(g.rangeKm) }], {});
   chart('Line-of-sight angular rate [µrad/s]', [{ name: 'LOS rate', color: C.COLORS.s1, points: x(g.rateUradS) }], { yMin: 0 });
 }
@@ -668,6 +707,10 @@ function renderTimeline(c, g, r) {
     { label: `${termLabel(c, 'A')}`, segments: tr.seg.A },
     { label: `${termLabel(c, 'B')}`, segments: tr.seg.B },
     { label: 'Link up', segments: linkSegs, colors: { 0: '#eeeeee', 1: C.COLORS.good }, names: { 0: 'Link down', 1: 'Link up (both in Communication)' } },
+    ...(tr.clouds && c.scenario.linkType === 'S2G' && (c.atmosphere.cloudCoverFraction || 0) > 0 ? [{
+      label: 'Clouds', segments: tr.clouds.map((cl, k) => [cl[0], k + 1 < tr.clouds.length ? tr.clouds[k + 1][0] : xMax, cl[1]]).filter((sg) => sg[0] <= xMax).map((sg) => [sg[0], Math.min(sg[1], xMax), sg[2]]),
+      colors: { 0: '#eeeeee', 1: '#7d8796' }, names: { 0: 'Clear', 1: 'Blocked by cloud' },
+    }] : []),
     { label: 'Constraints A', segments: violSegs(g.violA), colors: constraintColors, names: constraintNames },
     { label: 'Constraints B', segments: violSegs(g.violB), colors: constraintColors, names: constraintNames },
   ];

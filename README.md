@@ -37,7 +37,14 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 - **Pointing errors:** a static bias per axis and white jitter per axis.
 - **Old orbit information:** a TLE-based partner ephemeris has an along-track error that grows with TLE age (`σ = a + b·age + c·age²`), plus a cross-track fraction. It is converted to angle with the actual range, so the error drifts along the pass. Alternatively a terminal can use a precise ephemeris error.
 - **Fluctuating laser power:** an Ornstein-Uhlenbeck process in dB per transmitter.
-- **Atmosphere (S2G):** elevation-dependent attenuation, and log-normal scintillation for uplink and downlink scaled with airmass^(11/6), each with its own correlation time.
+- **Atmosphere (S2G)**, set by the **Fried parameter r0**, the **Greenwood frequency fG** and the **isoplanatic angle θ0**. These are given at zenith and 500 nm, then scaled to the laser wavelength and the current elevation (r0 ∝ λ^6/5 sec^-3/5, fG ∝ λ^-6/5 sec^3/5, θ0 ∝ λ^6/5 sec^-8/5). They drive:
+  - log-normal **scintillation** in each direction (σI² scaled with sec^11/6), with correlation time τ0 = 0.134/fG;
+  - **uplink beam wander**, 0.42 (λ/D)(D/r0)^5/6 per axis, and **turbulent beam spreading**, 1.67 λ/r0. Optional tip/tilt pre-compensation from the downlink leaves only the anisoplanatic part, min(1, (PAA/θ0)^5/6);
+  - **angle-of-arrival tilt** at the ground receiver, reduced by the tracking-loop bandwidth relative to the tilt (Tyler) frequency;
+  - optional **single-mode-fibre coupling loss**, 10·log10(1 + (D/r0)^5/3), or a fixed AO Strehl ratio;
+  - a **daytime sky-background penalty** on the ground sensors, **clouds** as a random on/off blockage process (fraction, mean duration and attenuation), and clear-sky attenuation scaled with airmass.
+
+  Profiles (night, day, strong turbulence, broken clouds) fill typical values. These are first-order engineering formulas, not a wave-optics simulation.
 - **Point-ahead error**, **centroid errors**, **tracking residual** and **uncertainty growth** after a fix.
 - **Gaussian beam link budget:** `P_rx = P_tx · 2/(π w² R²) · A_rx · losses · exp(−2θ²/w²)`, with separate acquisition and communication divergences.
 
