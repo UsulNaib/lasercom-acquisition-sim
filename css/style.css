@@ -104,3 +104,16 @@ pre { background: #f6f7f9; padding: 8px; border-radius: 6px; overflow: auto; }
 .foot { padding: 6px 4px 24px; }
 td.win { font-weight: 700; }
 #compareTable td:nth-child(3), #compareTable td:nth-child(4), #compareTable th:nth-child(3), #compareTable th:nth-child(4) { text-align: right; }
+
+/* parameter explanations */
+.info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; margin-left: 5px;
+  border-radius: 50%; border: 1px solid #b9c3d0; background: #f3f6fa; color: var(--accent); font: italic 600 10px Georgia, serif;
+  vertical-align: 1px; cursor: help; }
+.info:hover, .info:focus-visible { background: var(--accent); color: #fff; border-color: var(--accent); outline: none; }
+@media (pointer: coarse) { .info { width: 22px; height: 22px; font-size: 12px; } }
+.tip-pop { position: absolute; z-index: 3000; background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.16); padding: 8px 10px; font-size: 12px; line-height: 1.4; pointer-events: none; }
+.tip-pop b { display: block; margin-bottom: 4px; }
+.tip-pop p { margin: 0 0 4px; }
+.tip-pop p:last-child { margin-bottom: 0; }
+@media (max-width: 700px) { .topbar { position: static; } }

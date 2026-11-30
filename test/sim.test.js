@@ -128,3 +128,8 @@ test('passes within the configurable search window can be selected', async () =>
   c.scenario.passRiseUtc = '1999-01-01T00:00:00Z';
   assert.ok(computeGeometry(c).pass.warning);
 });
+
+test('every configurable parameter has an explanation', async () => {
+  const { tipFor } = await import('../src/sim/tips.js');
+  for (const sec of SCHEMA) for (const f of sec.fields) if (f.path) assert.ok(tipFor(f.path), `missing tip for ${f.path}`);
+});

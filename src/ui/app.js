@@ -4,6 +4,7 @@ import { PRESETS } from '../sim/presets.js';
 import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
+import { tipFor } from '../sim/tips.js';
 import * as C from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -96,6 +97,44 @@ function refreshPassList() {
   }
 }
 
+// ---- parameter explanations (hover on desktop, tap on touch devices)
+let tipOwner = null;
+function tipPop() {
+  let el = document.getElementById('tipPop');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'tipPop'; el.className = 'tip-pop'; el.setAttribute('role', 'tooltip');
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function showTipPop(anchor, text, title) {
+  const el = tipPop();
+  el.innerHTML = `<b>${escapeHtml(title)}</b>${escapeHtml(text).split('\n').map((l) => `<p>${l}</p>`).join('')}`;
+  el.hidden = false;
+  tipOwner = anchor;
+  const r = anchor.getBoundingClientRect();
+  const w = Math.min(340, window.innerWidth - 16);
+  el.style.width = w + 'px';
+  let left = Math.min(Math.max(8, r.left - 20), window.innerWidth - w - 8);
+  el.style.left = left + window.scrollX + 'px';
+  const below = r.bottom + 8;
+  el.style.top = '0px';
+  const h = el.offsetHeight;
+  const top = below + h > window.innerHeight - 8 && r.top - h - 8 > 0 ? r.top - h - 8 : below;
+  el.style.top = top + window.scrollY + 'px';
+}
+function hideTipPop() { const el = document.getElementById('tipPop'); if (el) el.hidden = true; tipOwner = null; }
+function attachTip(btn, text, title) {
+  btn.addEventListener('click', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (tipOwner === btn && !tipPop().hidden) hideTipPop(); else showTipPop(btn, text, title);
+  });
+}
+document.addEventListener('click', (ev) => { if (!ev.target.closest('.info')) hideTipPop(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') hideTipPop(); });
+document.addEventListener('scroll', () => { if (tipOwner && matchMedia('(hover: hover)').matches) hideTipPop(); }, true);
+
 function groupEl(text) {
   const el = document.createElement('div');
   el.className = 'grouphdr';
@@ -111,6 +150,18 @@ function fieldEl(f) {
   const label = document.createElement('label');
   label.htmlFor = id;
   label.innerHTML = `${f.label}${f.unit ? ` <span class="unit">[${f.unit}]</span>` : ''}`;
+  const tip = tipFor(f.path);
+  if (tip) {
+    const info = document.createElement('button');
+    info.type = 'button'; info.className = 'info'; info.textContent = 'i';
+    info.setAttribute('aria-label', `About ${f.label}`);
+    attachTip(info, tip, f.label);
+    label.appendChild(info);
+    if (matchMedia('(hover: hover)').matches) {
+      label.addEventListener('mouseenter', () => showTipPop(info, tip, f.label));
+      label.addEventListener('mouseleave', hideTipPop);
+    }
+  }
   wrap.appendChild(label);
   const val = getPath(cfg, f.path);
   let input;
@@ -169,7 +220,6 @@ function fieldEl(f) {
     const note = document.createElement('div'); note.className = 'note'; wrap.appendChild(note);
     if (f.type === 'norad') note.textContent = tleNote(f.target);
   } else wrap.appendChild(input);
-  if (f.help) { const h = document.createElement('div'); h.className = 'help'; h.textContent = f.help; wrap.appendChild(h); }
   return wrap;
 }
 

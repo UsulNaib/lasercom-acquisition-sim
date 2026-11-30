@@ -60,7 +60,7 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 
 ## Configuration files
 
-Every parameter is editable in the web interface. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/). The last configuration is also kept in the browser's local storage.
+Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/). The last configuration is also kept in the browser's local storage.
 
 ## Run locally
 
