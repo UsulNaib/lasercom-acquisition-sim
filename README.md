@@ -27,6 +27,10 @@ There is **no side channel**. The two terminals interact only through the light 
 
 **Warm start:** if a terminal tracked recently and its estimated uncertainty (tracking residual plus growth since the last track) is below a threshold, it skips Phase 1 and starts in Phase 2.
 
+### Swapping leader and follower
+
+Either terminal can lead. On a space-to-ground link, choose **Satellite leads** or **Ground station leads** in the PAT section, or press **⇄ Swap**. Only the roles change; each terminal keeps its own hardware and error parameters. **Compare leader ↔ follower** runs the same test twice with the same random seed, once per choice, and shows the probabilities and acquisition-time CDFs side by side.
+
 ### Imperfections
 
 - **Imperfect time synchronisation:** each terminal has a random clock offset and drift. This shifts the phase schedule and also creates a pointing error equal to the LOS angular rate × clock error (up to ~18 µrad per ms for a LEO overhead pass).

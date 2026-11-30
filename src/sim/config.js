@@ -281,7 +281,13 @@ export const SCHEMA = [
   },
   {
     id: 'pat', title: 'PAT sequence', open: true, fields: [
-      { path: 'pat.leader', label: 'Leader terminal', type: 'select', options: [['A', 'A (satellite / sat A)'], ['B', 'B (ground / sat B)']] },
+      {
+        path: 'pat.leader', label: 'Leader', type: 'select', swap: true,
+        options: (c) => (c.scenario.linkType === 'S2G'
+          ? [['A', 'Satellite leads (A)'], ['B', 'Ground station leads (B)']]
+          : [['A', 'Sat A leads'], ['B', 'Sat B leads']]),
+        help: 'The leader scans in Phase 1A, the follower in Phase 1B. Swapping changes only the roles; each terminal keeps its hardware parameters.',
+      },
       { path: 'pat.tucUrad', label: 'TUC – initial uncertainty cone radius', unit: 'µrad' },
       { path: 'pat.startDelayS', label: 't_START after link becomes possible', unit: 's' },
       { path: 'pat.delta1A', label: 'δA1 – Phase 1A duration', unit: 's' },

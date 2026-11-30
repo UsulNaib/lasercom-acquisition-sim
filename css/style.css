@@ -99,3 +99,5 @@ pre { background: #f6f7f9; padding: 8px; border-radius: 6px; overflow: auto; }
   box-shadow: 0 4px 14px rgba(0,0,0,.12); border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: nowrap; }
 .viz-tip .tip-h { color: var(--text2); margin-bottom: 2px; }
 .foot { padding: 6px 4px 24px; }
+td.win { font-weight: 700; }
+#compareTable td:nth-child(3), #compareTable td:nth-child(4), #compareTable th:nth-child(3), #compareTable th:nth-child(4) { text-align: right; }

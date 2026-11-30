@@ -99,3 +99,16 @@ test('Wilson interval brackets the estimate', () => {
   const [lo, hi] = wilson(8, 10);
   assert.ok(lo < 0.8 && hi > 0.8 && hi <= 1);
 });
+
+test('S2G roles can be swapped: the ground station scans in Phase 1A when it leads', () => {
+  const c = base();
+  c.pat.leader = 'B';
+  const g = computeGeometry(c);
+  const r = simulateRun(c, g, 0, true);
+  const p1aScanB = r.trace.scan.B.filter((p) => p[1] === ST.P1A && p[4] === 1).length;
+  const p1aScanA = r.trace.scan.A.filter((p) => p[1] === ST.P1A && p[4] === 1).length;
+  assert.ok(p1aScanB > 0 && p1aScanA === 0, `B scans ${p1aScanB}, A scans ${p1aScanA}`);
+  assert.ok(r.attempts.length >= 1);
+  const s = quick(c, 5);
+  assert.ok(s.pLink > 0);
+});

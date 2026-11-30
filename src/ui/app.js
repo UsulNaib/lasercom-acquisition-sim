@@ -13,6 +13,7 @@ let cfg = loadStored() || deepClone(DEFAULT_CONFIG);
 let last = null; // { cfg, geom, result }
 let worker = null;
 let jobId = 0;
+let lastCompare = null; // { A: {cfg,geom,result}, B: {...} }
 
 function loadStored() {
   try { const s = localStorage.getItem(STORE_KEY); return s ? normalizeConfig(JSON.parse(s)) : null; } catch { return null; }
@@ -80,7 +81,7 @@ function fieldEl(f) {
   let input;
   if (f.type === 'select') {
     input = document.createElement('select');
-    for (const o of f.options) {
+    for (const o of (typeof f.options === 'function' ? f.options(cfg) : f.options)) {
       const [v, l] = Array.isArray(o) ? o : [o, o];
       const opt = document.createElement('option'); opt.value = v; opt.textContent = l; input.appendChild(opt);
     }
@@ -96,7 +97,16 @@ function fieldEl(f) {
   }
   input.id = id;
   input.addEventListener('change', () => onFieldChange(f, input));
-  if (f.type === 'norad' || f.path === 'scenario.startTimeUtc') {
+  if (f.swap) {
+    const row = document.createElement('div'); row.className = 'row';
+    row.appendChild(input);
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mini'; btn.title = 'Swap leader and follower';
+    btn.textContent = '⇄ Swap';
+    btn.onclick = () => { input.value = input.value === 'A' ? 'B' : 'A'; onFieldChange(f, input); };
+    row.appendChild(btn);
+    wrap.appendChild(row);
+    wrap.classList.add('wide');
+  } else if (f.type === 'norad' || f.path === 'scenario.startTimeUtc') {
     const row = document.createElement('div'); row.className = 'row';
     row.appendChild(input);
     const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mini';
@@ -137,7 +147,8 @@ function onFieldChange(f, input) {
   if (f.type === 'select' && typeof getPath(DEFAULT_CONFIG, f.path) === 'number') v = Number(v);
   setPath(cfg, f.path, v);
   store();
-  if (VIS_PATHS.test(f.path)) refreshVisibility();
+  if (f.path === 'scenario.linkType') buildForm();
+  else if (VIS_PATHS.test(f.path)) refreshVisibility();
   if (f.path.startsWith('orbit.') || f.path.startsWith('scenario.')) document.querySelectorAll('.field .note').forEach((n) => {
     const fld = n.closest('.field');
     const inp = fld && fld.querySelector('input');
@@ -190,34 +201,64 @@ function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&am
 function getWorker() {
   if (!worker) {
     worker = new Worker(new URL('../sim/worker.js', import.meta.url), { type: 'module' });
-    worker.onerror = (e) => { showErrors([`Worker error: ${e.message || 'failed to start'}`]); $('btnRun').disabled = false; };
+    worker.onerror = (e) => { showErrors([`Worker error: ${e.message || 'failed to start'}`]); setBusy(false); };
   }
   return worker;
 }
 
-function run() {
+function runJob(c, label) {
+  return new Promise((resolve, reject) => {
+    const id = ++jobId;
+    const w = getWorker();
+    w.onmessage = (ev) => {
+      const m = ev.data;
+      if (m.id !== id) return;
+      if (m.type === 'progress') setStatus(`${label}: run ${m.k} of ${m.n} <progress max="1" value="${m.k / m.n}"></progress>`);
+      else if (m.type === 'error') reject(new Error(m.message));
+      else if (m.type === 'done') resolve({ cfg: c, geom: m.geom, result: m.result });
+    };
+    w.postMessage({ id, cfg: c });
+  });
+}
+
+async function run() {
   const errs = validateConfig(cfg);
   showErrors(errs);
   if (errs.length) return;
   const snapshot = deepClone(cfg);
-  const id = ++jobId;
-  const w = getWorker();
-  $('btnRun').disabled = true;
-  setStatus(`Running ${snapshot.scenario.runs} Monte Carlo runs… <progress id="prog" max="1" value="0"></progress>`);
-  w.onmessage = (ev) => {
-    const m = ev.data;
-    if (m.id !== id) return;
-    if (m.type === 'progress') { const p = $('prog'); if (p) p.value = m.k / m.n; setStatus(`Running Monte Carlo… run ${m.k} of ${m.n} <progress id="prog" max="1" value="${m.k / m.n}"></progress>`); }
-    else if (m.type === 'error') { $('btnRun').disabled = false; setStatus('Simulation failed.'); showErrors([m.message]); }
-    else if (m.type === 'done') {
-      $('btnRun').disabled = false;
-      last = { cfg: snapshot, geom: m.geom, result: m.result };
-      setStatus(`Done: ${snapshot.scenario.runs} runs in ${(m.result.stats.elapsedMs / 1000).toFixed(1)} s. Detailed run #${m.result.trace.run}.`);
-      renderAll();
-    }
-  };
-  w.postMessage({ id, cfg: snapshot });
+  setBusy(true);
+  try {
+    last = await runJob(snapshot, `Running ${snapshot.scenario.runs} Monte Carlo runs`);
+    lastCompare = null;
+    setStatus(`Done: ${snapshot.scenario.runs} runs in ${(last.result.stats.elapsedMs / 1000).toFixed(1)} s. Detailed run #${last.result.trace.run}.`);
+    renderAll();
+  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); }
+  setBusy(false);
 }
+
+// Run the same configuration twice, once with each terminal as leader.
+async function compareLeaders() {
+  const errs = validateConfig(cfg);
+  showErrors(errs);
+  if (errs.length) return;
+  const base = deepClone(cfg);
+  setBusy(true);
+  try {
+    const out = {};
+    for (const id of ['A', 'B']) {
+      const c = deepClone(base);
+      c.pat.leader = id;
+      out[id] = await runJob(c, `Comparing – ${leaderName(c, id)} leads`);
+    }
+    lastCompare = out;
+    last = out[base.pat.leader];
+    setStatus(`Done: compared both leader choices with ${base.scenario.runs} runs each (same random seed). Details below are for the configured leader: ${leaderName(base, base.pat.leader)}.`);
+    renderAll();
+  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); }
+  setBusy(false);
+}
+
+function setBusy(b) { $('btnRun').disabled = b; $('btnCompare').disabled = b; }
 
 function showGeometryOnly() {
   const note = $('geoNote');
@@ -248,8 +289,66 @@ function renderAll() {
   for (const id of ['cardSummary', 'cardGeometry']) $(id).hidden = false;
   for (const id of ['cardTimeline', 'cardAcq', 'cardScan', 'cardRuns']) $(id).hidden = !r;
   renderSummary(c, g, r);
+  renderCompare();
   renderGeometry(c, g);
   if (r) { renderTimeline(c, g, r); renderAcq(c, g, r); renderScan(c, g, r); renderRuns(c, r); }
+}
+
+function leaderName(c, id) {
+  if (c.scenario.linkType === 'S2G') return id === 'A' ? 'Satellite' : 'Ground station';
+  return `Sat ${id}`;
+}
+
+function renderCompare() {
+  const card = $('cardCompare');
+  card.hidden = !lastCompare;
+  if (!lastCompare) return;
+  const { A, B } = lastCompare;
+  const c = A.cfg;
+  const sA = A.result.stats, sB = B.result.stats;
+  const p = (x) => pct(x);
+  const sec = (x) => (x === null ? '–' : `${x.toFixed(1)} s`);
+  const ci = (v) => `<span class="muted"> (${(v[0] * 100).toFixed(0)}–${(v[1] * 100).toFixed(0)}%)</span>`;
+  const rows = [
+    ['Link established at all', p(sA.pLink) + ci(sA.pLinkCI), p(sB.pLink) + ci(sB.pLinkCI), sA.pLink, sB.pLink, true],
+    [`Acquired within ${c.pat.acqTimeRequirementS} s`, p(sA.pWithinReq) + ci(sA.pWithinReqCI), p(sB.pWithinReq) + ci(sB.pWithinReqCI), sA.pWithinReq, sB.pWithinReq, true],
+    ['First attempt succeeds', p(sA.pFirstAttempt) + ci(sA.pFirstAttemptCI), p(sB.pFirstAttempt) + ci(sB.pFirstAttemptCI), sA.pFirstAttempt, sB.pFirstAttempt, true],
+    ['Median acquisition time', sec(sA.acqMedian), sec(sB.acqMedian), sA.acqMedian, sB.acqMedian, false],
+    ['90th percentile acquisition time', sec(sA.acqP90), sec(sB.acqP90), sA.acqP90, sB.acqP90, false],
+    ['Mean link availability', p(sA.meanAvailability), p(sB.meanAvailability), sA.meanAvailability, sB.meanAvailability, true],
+    ['Mean reacquisitions', sA.meanReacq?.toFixed(2) ?? '–', sB.meanReacq?.toFixed(2) ?? '–', null, null, true],
+    ['Failed attempts', Object.values(sA.failReasons).reduce((a, b) => a + b, 0), Object.values(sB.failReasons).reduce((a, b) => a + b, 0), null, null, true],
+  ];
+  const better = (a, b, higher) => {
+    if (a === null || b === null || a === undefined || b === undefined || Math.abs(a - b) <= 1e-3 * Math.max(1, Math.abs(a), Math.abs(b))) return ['', ''];
+    const aWins = higher ? a > b : a < b;
+    return aWins ? [' class="win"', ''] : ['', ' class="win"'];
+  };
+  $('compareTable').innerHTML = `<thead><tr><th>Metric</th><th></th><th>${leaderName(c, 'A')} leads (A)</th><th>${leaderName(c, 'B')} leads (B)</th></tr></thead><tbody>${rows.map(([m, a, b, va, vb, hi]) => {
+    const [ca, cb] = better(va, vb, hi);
+    return `<tr><td>${m}</td><td></td><td${ca}>${a}</td><td${cb}>${b}</td></tr>`;
+  }).join('')}</tbody>`;
+  const cdfPts = (s) => {
+    const pts = [[0, 0]];
+    for (const [t, q] of s.cdf) { pts.push([t, pts[pts.length - 1][1]]); pts.push([t, q]); }
+    return pts;
+  };
+  const xMax = Math.max(c.pat.acqTimeRequirementS * 1.3, sA.acqMax || 0, sB.acqMax || 0) * 1.05;
+  const a = cdfPts(sA), b = cdfPts(sB);
+  a.push([xMax, a[a.length - 1][1]]); b.push([xMax, b[b.length - 1][1]]);
+  C.lineChart($('compareCdf'), [
+    { name: `${leaderName(c, 'A')} leads`, color: C.COLORS.s1, points: a },
+    { name: `${leaderName(c, 'B')} leads`, color: C.COLORS.s2, points: b, dash: true },
+  ], {
+    height: 220, yMin: 0, yMax: 1, xMin: 0, xMax, yFmt: (v) => `${Math.round(v * 100)}%`, xLabel: 'time since t_START [s]',
+    vlines: [{ x: c.pat.acqTimeRequirementS, label: `requirement ${c.pat.acqTimeRequirementS} s`, color: C.COLORS.critical }],
+    tipX: (t) => `t_START + ${(+t).toFixed(1)} s`,
+  });
+  const diff = sA.pLink - sB.pLink;
+  const ciOverlap = !(sA.pLinkCI[1] < sB.pLinkCI[0] || sB.pLinkCI[1] < sA.pLinkCI[0]);
+  $('compareNote').textContent = Math.abs(diff) < 1e-9
+    ? 'Both choices reach the link equally often in this test.'
+    : `${leaderName(c, diff > 0 ? 'A' : 'B')} as leader establishes the link more often (${(Math.abs(diff) * 100).toFixed(1)} percentage points)${ciOverlap ? ', but the 95% intervals overlap – increase the number of runs to be sure' : ''}.`;
 }
 
 function kpi(label, value, ci) {
@@ -569,6 +668,7 @@ function init() {
     ev.target.value = '';
   };
   $('btnRun').onclick = run;
+  $('btnCompare').onclick = compareLeaders;
   $('btnExport').onclick = () => {
     if (!last || !last.result) return;
     const { stats, perRun } = last.result;

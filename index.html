@@ -22,6 +22,7 @@
       <button id="btnOpen" class="ghost">Open JSON…</button>
       <input id="fileInput" type="file" accept=".json,application/json" hidden>
       <button id="btnSave" class="ghost">Save JSON</button>
+      <button id="btnCompare" class="ghost" title="Run the test twice: once with A as leader, once with B as leader">Compare leader ↔ follower</button>
       <button id="btnRun" class="primary">Run simulation</button>
     </div>
   </header>
@@ -45,6 +46,16 @@
             <h3>Nominal link budget <span class="muted">(boresight, no fades)</span></h3>
             <div id="budget"></div>
           </div>
+        </div>
+      </section>
+
+      <section class="card" id="cardCompare" hidden>
+        <h2>Leader ↔ follower comparison</h2>
+        <p class="small" id="compareNote"></p>
+        <div class="two">
+          <div><table id="compareTable"></table>
+            <p class="muted small">Same configuration and random seed; only the roles are swapped. Better value in bold. Brackets: 95% confidence interval.</p></div>
+          <div><h3>First acquisition time (CDF)</h3><div id="compareCdf"></div></div>
         </div>
       </section>
 
