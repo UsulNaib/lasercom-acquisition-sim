@@ -44,6 +44,15 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
   - optional **single-mode-fibre coupling loss**, 10·log10(1 + (D/r0)^5/3), or a fixed AO Strehl ratio;
   - a **daytime sky-background penalty** on the ground sensors, **clouds** as a random on/off blockage process (fraction, mean duration and attenuation), and clear-sky attenuation scaled with airmass.
 
+  **Cloud forecast:** instead of manual cloud settings, the simulator can use a real forecast for the ground station from the [Open-Meteo](https://open-meteo.com/) **ensemble API**: ECMWF IFS (51 members), GEFS, GEM or ICON EPS. Press *Fetch forecast* after setting the search start to *Now*. The forecast is stored in the configuration JSON, so a run can be repeated with exactly the same data.
+  - Low and mid cloud are treated as blocking, with the layers overlapping randomly; high cloud is thin cirrus with a small loss.
+  - The cover is raised at low elevation with a slant-path factor.
+  - The mean blockage duration is cloud size ÷ speed, where the speed combines the wind at 850/500 hPa with how fast the line of sight sweeps through the cloud layer.
+  - Each Monte Carlo run uses one ensemble member, so the success probability includes the forecast uncertainty.
+  - The pass list shows the ensemble-mean thick-cloud cover at culmination with its 10–90 % range (☁), so you can pick the best pass. A chart shows the forecast along the selected pass.
+
+  Weather data by Open-Meteo.com, licensed under CC BY 4.0. The free API is for non-commercial use.
+
   Profiles (night, day, strong turbulence, broken clouds) fill typical values. These are first-order engineering formulas, not a wave-optics simulation.
 - **Point-ahead error**, **centroid errors**, **tracking residual** and **uncertainty growth** after a fix.
 - **Gaussian beam link budget:** `P_rx = P_tx · 2/(π w² R²) · A_rx · losses · exp(−2θ²/w²)`, with separate acquisition and communication divergences.

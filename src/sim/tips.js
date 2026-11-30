@@ -53,6 +53,13 @@ export const TIPS = {
   'atmosphere.cloudCoverFraction': 'Fraction of the time the line of sight is blocked by clouds. Clouds come and go as a random on/off process, forcing link losses and reacquisitions. 0 = clear sky.',
   'atmosphere.cloudMeanBlockS': 'Average duration of one cloud blockage. The average clear interval follows from the fraction.',
   'atmosphere.cloudAttenuationDb': 'Extra loss while a cloud blocks the line of sight (both directions). Thick clouds: 30 dB or more.',
+  'weather.enabled': 'Replace the manual cloud settings by a real cloud forecast for the ground station from the Open-Meteo ensemble API.\nEach Monte Carlo run uses one ensemble member (runs cycle through the members), so the result includes the forecast uncertainty. Works for passes inside the fetched forecast period.',
+  'weather.model': 'Ensemble weather model. More members describe the forecast uncertainty better; the length is how far ahead it forecasts. ICON EPS only provides total cloud cover (treated as thick cloud).',
+  'weather.snapshot': 'Fetch downloads the hourly cloud cover (low, mid, high, total) and the winds at 850 and 500 hPa for all ensemble members, from the search start to the end of the pass search window.\nThe data is stored in the configuration JSON, so a run can be repeated later with exactly the same forecast.',
+  'weather.slantPathFactor': 'A low line of sight crosses more cloud than a vertical one. The clear probability (1 − f) is raised to the power 1 + factor × (sec z − 1), with sec z capped at 5. 0 = use the forecast cover at every elevation.',
+  'weather.cloudSizeKm': 'Typical cloud size along its motion. Mean blockage duration = size / speed, where the speed combines the wind at the cloud level with the sweep of the line of sight through the layer (fast near culmination of a LEO pass).',
+  'weather.defaultWindMs': 'Wind speed used when the model provides no wind at the cloud level.',
+  'weather.highCloudAttenuationDb': 'Loss through thin high cloud (cirrus, above 8 km). Low and mid clouds use the thick-cloud attenuation above.',
   'T.txApertureM': 'Diameter of the transmit aperture. For the ground station it sets the turbulence-induced uplink beam wander (larger aperture = less tilt).',
   'constraints.earthGrazingAltKm': 'S2S only: the link is blocked when the straight line between the satellites passes lower than this altitude (Earth plus atmosphere).',
 

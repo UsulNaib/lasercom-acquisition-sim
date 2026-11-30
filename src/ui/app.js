@@ -6,6 +6,7 @@ import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
+import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries } from '../sim/weather.js';
 import * as C from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -86,7 +87,13 @@ function refreshPassList() {
   passes.forEach((p, k) => {
     const o = document.createElement('option');
     o.value = p.rise.toISOString();
-    o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}`;
+    let wx = '';
+    const snap = cfg.weather.snapshot;
+    if (snap && snapshotCovers(snap, p.tMax.getTime(), p.tMax.getTime())) {
+      const e = ensembleAt(snap, p.tMax.getTime());
+      wx = ` · ☁ ${Math.round(e.mean * 100)}% (${Math.round(e.p10 * 100)}–${Math.round(e.p90 * 100)})`;
+    }
+    o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}${wx}`;
     sel.appendChild(o);
   });
   const cur = cfg.scenario.passRiseUtc;
@@ -97,6 +104,41 @@ function refreshPassList() {
     note.className = 'note';
     const start = resolveStartTime(cfg);
     note.textContent = `${passes.length} pass${passes.length === 1 ? '' : 'es'} between ${start.toISOString().slice(0, 16).replace('T', ' ')}Z and +${cfg.scenario.passSearchDays} days.`;
+  }
+}
+
+// ---- weather forecast (Open-Meteo ensemble)
+function updateWeatherNote(msg, isErr) {
+  const note = document.getElementById('wxNote');
+  if (!note) return;
+  note.className = 'note' + (isErr ? ' err' : '');
+  if (msg) { note.textContent = msg; return; }
+  const snap = cfg.weather.snapshot;
+  if (!snap) { note.textContent = 'No forecast loaded. Set "Search start" to Now (with a fresh TLE), then fetch.'; return; }
+  const r = snapshotRange(snap);
+  note.textContent = `${WEATHER_MODELS[snap.model]?.label || snap.model}: ${snap.members.length} members, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. Weather data by Open-Meteo.com (CC BY 4.0).`;
+}
+
+async function fetchWeather() {
+  try {
+    const start = resolveStartTime(cfg);
+    const now = Date.now();
+    if (start.getTime() < now - 2 * 86400e3) throw new Error(`The search start (${start.toISOString().slice(0, 16)}Z) is in the past. Forecasts start about 2 days ago – press "Now" at Search start (and fetch a fresh TLE).`);
+    const model = WEATHER_MODELS[cfg.weather.model] || WEATHER_MODELS.ecmwf_ifs025;
+    const days = Math.min(cfg.scenario.passSearchDays || 2, model.days);
+    if (start.getTime() > now + model.days * 86400e3) throw new Error(`The search start is beyond the ${model.days}-day range of this model.`);
+    const end = new Date(Math.min(start.getTime() + (days + 1) * 86400e3, now + model.days * 86400e3));
+    updateWeatherNote('Fetching the ensemble forecast from Open-Meteo…');
+    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end));
+    const json = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
+    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model);
+    if (!cfg.weather.enabled) cfg.weather.enabled = true;
+    store();
+    buildForm();
+    setStatus('Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
+  } catch (e) {
+    updateWeatherNote(`Could not fetch the forecast: ${e.message}`, true);
   }
 }
 
@@ -222,6 +264,17 @@ function fieldEl(f) {
   wrap.appendChild(label);
   const val = getPath(cfg, f.path);
   let input;
+  if (f.type === 'weather') {
+    wrap.classList.add('wide');
+    const box = document.createElement('div');
+    box.className = 'wxbox';
+    box.innerHTML = `<div class="row"><button type="button" class="mini" data-act="fetch">Fetch forecast</button><button type="button" class="mini" data-act="clear">Clear</button></div><div class="note" id="wxNote"></div>`;
+    box.querySelector('[data-act=fetch]').onclick = fetchWeather;
+    box.querySelector('[data-act=clear]').onclick = () => { cfg.weather.snapshot = null; store(); updateWeatherNote(); refreshPassList(); };
+    wrap.appendChild(box);
+    setTimeout(updateWeatherNote, 0);
+    return wrap;
+  }
   if (f.type === 'pass') {
     input = document.createElement('select');
     wrap.classList.add('wide');
@@ -543,6 +596,11 @@ function renderSummary(c, g, r) {
     const e = T.usesTleForPartner ? tleErrorKm(c.ephemeris, age) : T.preciseEphemErrKm;
     add(`${id}'s knowledge of partner`, `${e.toFixed(2)} km 1σ along-track (${T.usesTleForPartner ? 'TLE' : 'precise'})`);
   }
+  if (c.scenario.linkType === 'S2G') {
+    if (r && r.stats.weather) add('Clouds', `forecast, ${r.stats.weather.label}, ${r.stats.weather.members} members (fetched ${r.stats.weather.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC): mean ${(r.stats.weather.meanBlocked * 100).toFixed(0)}% of the pass blocked`);
+    else if (c.weather.enabled) add('Clouds', 'forecast enabled');
+    else add('Clouds', c.atmosphere.cloudCoverFraction > 0 ? `manual: ${(c.atmosphere.cloudCoverFraction * 100).toFixed(0)}% blocked, mean ${c.atmosphere.cloudMeanBlockS} s` : 'clear sky (manual setting)');
+  }
   const mn = (a) => Math.min(...a), mx = (a) => Math.max(...a);
   add('Range', `${mn(g.rangeKm).toFixed(0)} – ${mx(g.rangeKm).toFixed(0)} km`);
   add('LOS angular rate', `max ${fmtUrad(mx(g.rateUradS))}/s (1 ms clock error ≙ ${(mx(g.rateUradS) / 1000).toFixed(1)} µrad)`);
@@ -670,6 +728,18 @@ function renderGeometry(c, g) {
       { name: 'Point-ahead angle', color: C.COLORS.s1, points: x(g.paaUrad) },
       { name: `Isoplanatic angle θ0 at ${lam} nm`, color: C.COLORS.s2, points: pick((a) => a.theta0) },
     ], { yMin: 0 });
+    const snap = c.weather.snapshot;
+    if (c.weather.enabled && snap && g.mode === 'tle' && snapshotCovers(snap, Date.parse(g.t0), Date.parse(g.t0) + (g.n - 1) * 1000)) {
+      const series = snap.members.map((_, m) => weatherSeries(c, g, snap, m));
+      const q = (i, p) => { const v = series.map((w) => w.fBlock[i]).sort((a, b) => a - b); return v[Math.round(p * (v.length - 1))]; };
+      const pts = (fn) => Array.from({ length: g.n }, (_, i) => [i, fn(i)]);
+      chart(`Forecast thick-cloud blockage along the pass (${snap.members.length} members)`, [
+        { name: 'Ensemble mean', color: C.COLORS.s1, points: pts((i) => series.reduce((a, w) => a + w.fBlock[i], 0) / series.length) },
+        { name: '10th percentile of members', color: C.COLORS.s1, dash: true, points: pts((i) => q(i, 0.1)) },
+        { name: '90th percentile', color: C.COLORS.s1, dash: true, points: pts((i) => q(i, 0.9)) },
+        { name: 'Cirrus (mean)', color: C.COLORS.s2, points: pts((i) => series.reduce((a, w) => a + w.fHigh[i], 0) / series.length) },
+      ], { yMin: 0, yMax: 1, yFmt: (v) => `${Math.round(v * 100)}%` });
+    }
     chart('Scintillation index σI²', [
       { name: 'Uplink', color: C.COLORS.s1, points: pick((a) => a.sI2Up) },
       { name: 'Downlink', color: C.COLORS.s2, points: pick((a) => a.sI2Down) },
@@ -707,9 +777,9 @@ function renderTimeline(c, g, r) {
     { label: `${termLabel(c, 'A')}`, segments: tr.seg.A },
     { label: `${termLabel(c, 'B')}`, segments: tr.seg.B },
     { label: 'Link up', segments: linkSegs, colors: { 0: '#eeeeee', 1: C.COLORS.good }, names: { 0: 'Link down', 1: 'Link up (both in Communication)' } },
-    ...(tr.clouds && c.scenario.linkType === 'S2G' && (c.atmosphere.cloudCoverFraction || 0) > 0 ? [{
+    ...(tr.clouds && c.scenario.linkType === 'S2G' && ((c.atmosphere.cloudCoverFraction || 0) > 0 || c.weather.enabled) ? [{
       label: 'Clouds', segments: tr.clouds.map((cl, k) => [cl[0], k + 1 < tr.clouds.length ? tr.clouds[k + 1][0] : xMax, cl[1]]).filter((sg) => sg[0] <= xMax).map((sg) => [sg[0], Math.min(sg[1], xMax), sg[2]]),
-      colors: { 0: '#eeeeee', 1: '#7d8796' }, names: { 0: 'Clear', 1: 'Blocked by cloud' },
+      colors: { 0: '#eeeeee', 1: '#7d8796', 2: '#c3cad4' }, names: { 0: 'Clear', 1: 'Blocked by thick cloud', 2: 'Thin cirrus' },
     }] : []),
     { label: 'Constraints A', segments: violSegs(g.violA), colors: constraintColors, names: constraintNames },
     { label: 'Constraints B', segments: violSegs(g.violB), colors: constraintColors, names: constraintNames },
@@ -819,8 +889,8 @@ function nearest(pts, t) {
 
 function renderRuns(c, r) {
   const rows = r.perRun.map((p) => `<tr><td>${p.run}</td><td>${p.firstAttemptSuccess ? 'yes' : '<span class="neg">no</span>'}</td><td>${p.acqTime === null ? '–' : p.acqTime.toFixed(2)}</td>
-    <td>${p.attempts}</td><td>${p.linkUps}</td><td>${(p.availability * 100).toFixed(1)}%</td><td>${p.hits.A}</td><td>${p.hits.B}</td></tr>`);
-  $('runTable').innerHTML = `<thead><tr><th>Run</th><th>1st attempt OK</th><th>Acq. time [s]</th><th>Attempts</th><th>Link-ups</th><th>Availability</th><th>Hits at A</th><th>Hits at B</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+    <td>${p.attempts}</td><td>${p.linkUps}</td><td>${(p.availability * 100).toFixed(1)}%</td><td>${p.hits.A}</td><td>${p.hits.B}</td><td>${p.wxMember ?? '–'}</td><td>${p.cloudTime ? p.cloudTime.toFixed(0) : 0}</td></tr>`);
+  $('runTable').innerHTML = `<thead><tr><th>Run</th><th>1st attempt OK</th><th>Acq. time [s]</th><th>Attempts</th><th>Link-ups</th><th>Availability</th><th>Hits at A</th><th>Hits at B</th><th>Weather member</th><th>Cloud-blocked [s]</th></tr></thead><tbody>${rows.join('')}</tbody>`;
 }
 
 // ------------------------------------------------------------------ files

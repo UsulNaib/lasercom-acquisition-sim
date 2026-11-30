@@ -64,7 +64,7 @@ const ACQ_STATES = new Set([ST.P1A, ST.P1B, ST.P2]);
  * @param {number} runIndex
  * @param {boolean} trace keep detailed traces (for the run shown in the UI)
  */
-export function simulateRun(cfg, geom, runIndex, trace = false) {
+export function simulateRun(cfg, geom, runIndex, trace = false, wx = null) {
   const rng = makeRng((cfg.scenario.seed >>> 0) + runIndex * 7919 + 1);
   const pat = cfg.pat;
   const isS2G = geom.linkType === 'S2G';
@@ -102,13 +102,22 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
   let bwX = rng.normal(), bwY = rng.normal(), aoX = rng.normal(), aoY = rng.normal();
   const ground = isS2G ? B : null; // in S2G terminal B is the ground station
   let atmCacheI = -1, aq = null;
-  // Cloud blockage: alternating renewal process (exponential clear / blocked durations)
-  const cloudF = isS2G ? Math.min(0.99, Math.max(0, atm.cloudCoverFraction || 0)) : 0;
-  const cloudBlockMean = Math.max(0.1, atm.cloudMeanBlockS || 30);
-  const cloudClearMean = cloudF > 0 ? cloudBlockMean * (1 - cloudF) / cloudF : Infinity;
-  let cloudy = cloudF > 0 && rng.uniform() < cloudF;
-  const expDraw = (m) => -m * Math.log(1 - rng.uniform());
-  let cloudSwitchT = cloudF > 0 ? expDraw(cloudy ? cloudBlockMean : cloudClearMean) : Infinity;
+  // Clouds: two on/off (telegraph) processes – thick low/mid cloud that blocks the link and thin
+  // high cloud (cirrus) with a small loss. Fractions and mean durations come either from the manual
+  // settings (constant) or from a weather-forecast ensemble member (per 1 Hz geometry sample).
+  const manualF = isS2G && !wx ? Math.min(0.99, Math.max(0, atm.cloudCoverFraction || 0)) : 0;
+  const manualMean = Math.max(0.1, atm.cloudMeanBlockS || 30);
+  const cloudAt = (k) => (wx ? [Math.min(0.99, wx.fBlock[k]), wx.meanBlockS[k], Math.min(0.99, wx.fHigh[k]), wx.meanHighS[k]] : [manualF, manualMean, 0, 1]);
+  const c0 = cloudAt(0);
+  let cloudy = c0[0] > 0 && rng.uniform() < c0[0];
+  let cirrus = c0[2] > 0 && rng.uniform() < c0[2];
+  const cloudCode = () => (cloudy ? 1 : cirrus ? 2 : 0);
+  // switch with the hazard rate of a stationary telegraph process (fraction f, mean on-time m)
+  const flip = (on, f, m, dt) => {
+    if (!(f > 0)) return on; // no cloud expected: a present cloud clears
+    const mean = on ? m : m * (1 - f) / f;
+    return rng.uniform() < 1 - Math.exp(-dt / Math.max(0.1, mean));
+  };
   let cloudTime = 0;
 
   // outputs
@@ -121,7 +130,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     seg: { A: [], B: [] }, hits: [], scan: { A: [], B: [] }, prx: { A: [], B: [] }, perr: { A: [], B: [] },
     clock: { A: A.clockOffset, B: B.clockOffset }, ephErrKm: { A: [A.ephAlongKm, A.ephCrossKm], B: [B.ephAlongKm, B.ephCrossKm] },
     bias: { A: [A.biasX, A.biasY], B: [B.biasX, B.biasY] },
-    clouds: [[0, cloudy ? 1 : 0]],
+    clouds: [[0, cloudCode()]],
   } : null;
   let nextTraceSample = 0;
   const scanTraceMax = 60000;
@@ -203,11 +212,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     const viol = { A: geom.violA[i], B: geom.violB[i] };
     if (isS2G && i !== atmCacheI) { aq = atmosphereAt(atm, el, cfg.terminals.B, geom.paaUrad[i]); atmCacheI = i; }
     const daySky = isS2G && geom.sunElevDeg[i] > 0 ? (atm.daySkyPenaltyDb || 0) : 0;
-    while (t >= cloudSwitchT) {
-      cloudy = !cloudy;
-      if (trace) tr.clouds.push([cloudSwitchT, cloudy ? 1 : 0]);
-      cloudSwitchT += expDraw(cloudy ? cloudBlockMean : cloudClearMean);
-    }
+    const cw = cloudAt(i);
 
     // ---------------- state machine transitions (per terminal, on its own clock)
     for (const X of term) {
@@ -305,7 +310,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     }
 
     // ---------------- received power
-    const atmDb = isS2G ? aq.attenuationDb + (cloudy ? (atm.cloudAttenuationDb ?? 40) : 0) : 0;
+    const atmDb = isS2G ? aq.attenuationDb + (cloudy ? (atm.cloudAttenuationDb ?? 40) : cirrus ? (cfg.weather?.highCloudAttenuationDb ?? 3) : 0) : 0;
     for (const X of term) {
       const Y = X.partner; // transmitter
       if (!Y.txOn || !X.rxOn) { X.prxDbm = -Infinity; continue; }
@@ -434,6 +439,10 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
       bwX = ouStep(bwX, dt, aq.wanderTau, 1, rng); bwY = ouStep(bwY, dt, aq.wanderTau, 1, rng);
       aoX = ouStep(aoX, dt, aq.aoaTau, 1, rng); aoY = ouStep(aoY, dt, aq.aoaTau, 1, rng);
       if (cloudy) cloudTime += dt;
+      const before = cloudCode();
+      if (flip(cloudy, cw[0], cw[1], dt)) cloudy = !cloudy;
+      if (flip(cirrus, cw[2], cw[3], dt)) cirrus = !cirrus;
+      if (trace && cloudCode() !== before) tr.clouds.push([t + dt, cloudCode()]);
     }
     t += dt;
   }
@@ -445,7 +454,7 @@ export function simulateRun(cfg, geom, runIndex, trace = false) {
     run: runIndex, tStart: isFinite(tStart) ? tStart : null,
     firstLinkT, acqTime: firstLinkT !== null && isFinite(tStart) ? firstLinkT - tStart : null,
     linkUps, commTime, validTime, availability: validTime > 0 ? commTime / validTime : 0,
-    attempts, hits: { A: A.hits, B: B.hits }, cloudTime,
+    attempts, hits: { A: A.hits, B: B.hits }, cloudTime, wxMember: wx ? wx.member : null,
     stateA, stateB, linkUp,
     trace: tr, sigmaClockMax,
   };

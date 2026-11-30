@@ -109,6 +109,15 @@ export const DEFAULT_CONFIG = {
     cloudAttenuationDb: 40,
   },
 
+  weather: {
+    enabled: false,              // use the cloud forecast instead of the manual cloud settings
+    model: 'ecmwf_ifs025',
+    slantPathFactor: 0.3,        // extra cloud probability at low elevation
+    cloudSizeKm: 2,              // typical cloud size along the motion
+    defaultWindMs: 10,           // used when the model has no wind at the cloud level
+    highCloudAttenuationDb: 3,   // thin cirrus
+    snapshot: null,              // fetched forecast (stored for reproducibility)
+  },
   ephemeris: {
     tleErrAtEpochKm: 0.5,
     tleErrGrowthKmPerDay: 1.0,
@@ -301,7 +310,15 @@ export const SCHEMA = [
       { group: 'Clouds' },
       { path: 'atmosphere.cloudCoverFraction', label: 'Fraction of time blocked by clouds', step: 0.05, min: 0 },
       { path: 'atmosphere.cloudMeanBlockS', label: 'Mean cloud blockage duration', unit: 's' },
-      { path: 'atmosphere.cloudAttenuationDb', label: 'Attenuation through cloud', unit: 'dB' },
+      { path: 'atmosphere.cloudAttenuationDb', label: 'Attenuation through thick cloud', unit: 'dB' },
+      { group: 'Cloud forecast (Open-Meteo ensemble)' },
+      { path: 'weather.enabled', label: 'Use weather forecast for clouds', type: 'bool' },
+      { path: 'weather.model', label: 'Ensemble model', type: 'select', options: [['ecmwf_ifs025', 'ECMWF IFS (51 members, 15 d)'], ['gem_global', 'CMC GEM (21 members, 16 d)'], ['gfs025', 'NOAA GEFS (31 members, 10 d)'], ['icon_seamless', 'DWD ICON EPS (40 members, 7.5 d)']] },
+      { path: 'weather.snapshot', label: 'Forecast data', type: 'weather' },
+      { path: 'weather.slantPathFactor', label: 'Slant-path factor', step: 0.05, min: 0 },
+      { path: 'weather.cloudSizeKm', label: 'Typical cloud size', unit: 'km', step: 0.5 },
+      { path: 'weather.defaultWindMs', label: 'Default wind at cloud level', unit: 'm/s' },
+      { path: 'weather.highCloudAttenuationDb', label: 'Attenuation through cirrus (high cloud)', unit: 'dB', step: 0.5 },
     ],
   },
   {

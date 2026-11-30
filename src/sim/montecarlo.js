@@ -1,5 +1,18 @@
 // Monte Carlo driver and statistics.
 import { simulateRun, ST, ST_ORDER } from './pat.js';
+import { weatherSeries, snapshotCovers, WEATHER_MODELS } from './weather.js';
+
+// Weather-driven cloud series, one per ensemble member (null = manual cloud settings).
+export function prepareWeather(cfg, geom) {
+  const W = cfg.weather;
+  if (!W || !W.enabled || geom.linkType !== 'S2G') return null;
+  if (geom.mode !== 'tle') throw new Error('The weather forecast needs a real pass (TLE geometry), not a fixed geometry.');
+  const snap = W.snapshot;
+  const t0 = Date.parse(geom.t0), t1 = t0 + (geom.n - 1) * 1000;
+  if (!snap || !snap.members || !snap.members.length) throw new Error('Weather forecast is enabled but no forecast has been fetched yet (Atmosphere → Fetch forecast).');
+  if (!snapshotCovers(snap, t0, t1)) throw new Error(`The fetched forecast (${new Date(snap.times[0] * 1000).toISOString().slice(0, 16)}Z – ${new Date(snap.times[snap.times.length - 1] * 1000).toISOString().slice(0, 16)}Z) does not cover the selected pass (${geom.t0.slice(0, 16)}Z). Fetch it again or pick another pass.`);
+  return snap.members.map((_, m) => weatherSeries(cfg, geom, snap, m));
+}
 
 function quantile(sorted, q) {
   if (!sorted.length) return null;
@@ -24,18 +37,31 @@ export function runMonteCarlo(cfg, geom, onProgress) {
   const runs = [];
   let trace = null;
   const t0 = Date.now();
+  const wx = prepareWeather(cfg, geom);
   for (let r = 0; r < N; r++) {
-    const res = simulateRun(cfg, geom, r, r === traceRun);
+    const res = simulateRun(cfg, geom, r, r === traceRun, wx ? wx[r % wx.length] : null);
     if (r === traceRun) trace = res;
     runs.push(res);
     if (onProgress) onProgress(r + 1, N);
   }
   const stats = aggregate(cfg, geom, runs);
   stats.elapsedMs = Date.now() - t0;
+  if (wx) {
+    const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+    stats.weather = {
+      model: cfg.weather.model, label: WEATHER_MODELS[cfg.weather.model]?.label || cfg.weather.model,
+      members: wx.length, fetchedUtc: cfg.weather.snapshot.fetchedUtc,
+      meanBlocked: mean(wx.map((w) => mean(Array.from(w.fBlock)))),
+      fBlockMean: Array.from({ length: geom.n }, (_, i) => mean(wx.map((w) => w.fBlock[i]))),
+      fBlockP10: Array.from({ length: geom.n }, (_, i) => { const v = wx.map((w) => w.fBlock[i]).sort((a, b) => a - b); return v[Math.round(0.1 * (v.length - 1))]; }),
+      fBlockP90: Array.from({ length: geom.n }, (_, i) => { const v = wx.map((w) => w.fBlock[i]).sort((a, b) => a - b); return v[Math.round(0.9 * (v.length - 1))]; }),
+      meanCloudTime: mean(runs.map((r) => r.cloudTime)),
+    };
+  }
   // Strip heavy per-run arrays except what the UI needs.
   const perRun = runs.map((r) => ({
     run: r.run, acqTime: r.acqTime, firstLinkT: r.firstLinkT, linkUps: r.linkUps,
-    availability: r.availability, commTime: r.commTime, attempts: r.attempts.length,
+    availability: r.availability, commTime: r.commTime, attempts: r.attempts.length, wxMember: r.wxMember, cloudTime: r.cloudTime,
     firstAttemptSuccess: !!(r.attempts[0] && r.attempts[0].success), hits: r.hits,
   }));
   return {

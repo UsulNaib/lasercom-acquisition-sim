@@ -183,3 +183,57 @@ test('strong turbulence and clouds degrade the space-ground link', () => {
   const sFib = quick(fiber, 4);
   assert.ok(sFib.meanAvailability < sCalm.meanAvailability);
 });
+
+// Synthetic response in the Open-Meteo ensemble format: "<var>" (member 0) and "<var>_memberNN".
+function fakeEnsemble(t0Ms, hours, members, lowPct) {
+  const time = Array.from({ length: hours }, (_, k) => Math.floor(t0Ms / 3600e3) * 3600 + k * 3600);
+  const hourly = { time };
+  for (let m = 0; m < members; m++) {
+    const suf = m === 0 ? '' : `_member${String(m).padStart(2, '0')}`;
+    hourly['cloud_cover_low' + suf] = time.map(() => lowPct(m));
+    hourly['cloud_cover_mid' + suf] = time.map(() => 0);
+    hourly['cloud_cover_high' + suf] = time.map(() => 50);
+    hourly['cloud_cover' + suf] = time.map(() => lowPct(m));
+    hourly['wind_speed_850hPa' + suf] = time.map(() => 8);
+    hourly['wind_speed_500hPa' + suf] = time.map(() => null);
+  }
+  return { latitude: 28.3, longitude: -16.5, hourly };
+}
+
+test('Open-Meteo ensemble parsing and cloud series', async () => {
+  const { parseEnsemble, weatherSeries, ensembleAt, forecastUrl, snapshotCovers } = await import('../src/sim/weather.js');
+  const c = base();
+  const g = computeGeometry(c);
+  const t0 = Date.parse(g.t0) - 3600e3;
+  const snap = parseEnsemble(fakeEnsemble(t0, 6, 5, (m) => m * 20), 'ecmwf_ifs025');
+  assert.equal(snap.members.length, 5);
+  assert.ok(snapshotCovers(snap, Date.parse(g.t0), Date.parse(g.t0) + (g.n - 1) * 1000));
+  c.weather.snapshot = snap; c.weather.slantPathFactor = 0;
+  const s3 = weatherSeries(c, g, snap, 3);
+  assert.ok(Math.abs(s3.fBlock[100] - 0.6) < 1e-6);
+  assert.ok(Math.abs(s3.fHigh[100] - 0.5) < 1e-6);
+  assert.ok(s3.meanBlockS[100] > 2);
+  c.weather.slantPathFactor = 0.5;
+  const sl = weatherSeries(c, g, snap, 3);
+  const iLow = 0, iHigh = g.elevDeg.indexOf(Math.max(...g.elevDeg));
+  assert.ok(sl.fBlock[iLow] > sl.fBlock[iHigh]);
+  const e = ensembleAt(snap, Date.parse(g.pass.tMax));
+  assert.ok(Math.abs(e.mean - 0.4) < 1e-9);
+  assert.match(forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(t0), new Date(t0)), /ensemble-api\.open-meteo\.com\/v1\/ensemble\?.*cloud_cover_low/);
+});
+
+test('weather forecast drives cloud blockage in the simulation', async () => {
+  const { parseEnsemble } = await import('../src/sim/weather.js');
+  const c = base();
+  const g = computeGeometry(c);
+  const t0 = Date.parse(g.t0) - 3600e3;
+  c.weather.enabled = true;
+  c.weather.snapshot = parseEnsemble(fakeEnsemble(t0, 6, 4, () => 0), 'ecmwf_ifs025');
+  const clear = quick(c, 8);
+  c.weather.snapshot = parseEnsemble(fakeEnsemble(t0, 6, 4, () => 70), 'ecmwf_ifs025');
+  const cloudy = quick(c, 8);
+  assert.ok(cloudy.meanAvailability < clear.meanAvailability - 0.2, `${cloudy.meanAvailability} vs ${clear.meanAvailability}`);
+  assert.equal(cloudy.weather.members, 4);
+  c.weather.snapshot = parseEnsemble(fakeEnsemble(t0 + 30 * 86400e3, 6, 4, () => 0), 'ecmwf_ifs025');
+  assert.throws(() => quick(c, 1), /does not cover/);
+});
