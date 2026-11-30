@@ -51,7 +51,8 @@ export const DEFAULT_CONFIG = {
     geometryMode: 'tle',      // 'tle' | 'fixed'
     startTimeUtc: '',         // ISO; blank => TLE epoch + assumedTleAgeDays
     assumedTleAgeDays: 0.5,
-    searchHours: 24,
+    passSearchDays: 2,
+    passRiseUtc: '',          // rise time of the selected S2G pass; blank = first pass
     maxSimDurationS: 900,
     runs: 100,
     seed: 12345,
@@ -221,7 +222,8 @@ export const SCHEMA = [
       { path: 'scenario.geometryMode', label: 'Geometry', type: 'select', options: [['tle', 'Real orbit (TLE)'], ['fixed', 'Fixed (synthetic)']] },
       { path: 'scenario.startTimeUtc', label: 'Search start (UTC)', type: 'text', show: isTle, help: 'ISO time, e.g. 2026-12-01T00:00:00Z. Blank = TLE epoch + assumed age' },
       { path: 'scenario.assumedTleAgeDays', label: 'TLE age if start blank', unit: 'days', step: 0.1, show: isTle },
-      { path: 'scenario.searchHours', label: 'Pass search window', unit: 'h', show: isTle },
+      { path: 'scenario.passSearchDays', label: 'Pass search window', unit: 'days', step: 0.5, min: 0.5, show: (c) => isTle(c) && isS2G(c) },
+      { path: 'scenario.passRiseUtc', label: 'Pass', type: 'pass', show: (c) => isTle(c) && isS2G(c), help: 'Passes above the min elevation within the search window. ☀ = Sun above the horizon at culmination.' },
       { path: 'scenario.maxSimDurationS', label: 'Max simulated duration', unit: 's' },
       { path: 'scenario.runs', label: 'Monte Carlo runs', min: 1 },
       { path: 'scenario.seed', label: 'Random seed' },

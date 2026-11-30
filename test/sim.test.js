@@ -112,3 +112,19 @@ test('S2G roles can be swapped: the ground station scans in Phase 1A when it lea
   const s = quick(c, 5);
   assert.ok(s.pLink > 0);
 });
+
+test('passes within the configurable search window can be selected', async () => {
+  const { listPasses } = await import('../src/sim/geometry.js');
+  const c = base();
+  assert.equal(c.scenario.passSearchDays, 2);
+  const two = listPasses(c);
+  c.scenario.passSearchDays = 4;
+  const four = listPasses(c);
+  assert.ok(four.length > two.length, `${four.length} vs ${two.length}`);
+  c.scenario.passRiseUtc = four[3].rise.toISOString();
+  const g = computeGeometry(c);
+  assert.equal(g.pass.index, 3);
+  assert.equal(g.pass.rise, four[3].rise.toISOString());
+  c.scenario.passRiseUtc = '1999-01-01T00:00:00Z';
+  assert.ok(computeGeometry(c).pass.warning);
+});

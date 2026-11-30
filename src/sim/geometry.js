@@ -137,6 +137,20 @@ function toLvlh(vec, r, v) {
   return [dot(vec, x), dot(vec, y), dot(vec, z)];
 }
 
+// Sun elevation above the local horizon of a ground station [deg].
+export function sunElevationAt(gs, date) {
+  const up = unit(gsEci(gs, date).r);
+  return 90 - angleBetween(up, sunDirEci(date)) / DEG;
+}
+
+// All S2G passes above the minimum elevation in the configured search window.
+export function listPasses(cfg) {
+  const rec = makeSatrec(cfg.orbit.tleA1, cfg.orbit.tleA2);
+  const start = resolveStartTime(cfg);
+  const days = Math.max(0.01, Math.min(30, cfg.scenario.passSearchDays || 2));
+  return findPasses(rec, cfg.groundStation, start, days * 24, cfg.groundStation.minElevationDeg);
+}
+
 // ---------------------------------------------------------------- pass search
 export function findPasses(rec, gs, start, hours, minEl) {
   const passes = [];
@@ -146,6 +160,7 @@ export function findPasses(rec, gs, start, hours, minEl) {
   let rise = null;
   let maxEl = -90;
   let tMax = null;
+  let above = 0;
   const elAt = (t) => lookAngles(gs, propagate(rec, new Date(t)).r, new Date(t)).el;
   const refine = (t0, t1, up) => { // bisection to 1 s
     let a = t0, b = t1;
@@ -163,10 +178,11 @@ export function findPasses(rec, gs, start, hours, minEl) {
       maxEl = el; tMax = t;
     }
     if (rise && el > maxEl) { maxEl = el; tMax = t; }
+    if (rise && el >= minEl) above += step;
     if (el < 0 && prevEl >= 0 && rise) {
       const set = refine(t - step * 1000, t, false);
-      passes.push({ rise, set, maxEl, tMax: new Date(tMax) });
-      rise = null; maxEl = -90;
+      passes.push({ rise, set, maxEl, tMax: new Date(tMax), aboveMinS: above, sunElDeg: sunElevationAt(gs, new Date(tMax)) });
+      rise = null; maxEl = -90; above = 0;
     }
     prevEl = el;
   }
@@ -199,12 +215,20 @@ export function computeGeometry(cfg) {
 
   const recA = makeSatrec(cfg.orbit.tleA1, cfg.orbit.tleA2);
   const searchStart = resolveStartTime(cfg);
-  let t0, t1, pass = null, recB = null, tleB = null;
+  let t0, t1, pass = null, recB = null, tleB = null, passIndex = null, passCount = null, passWarning = null;
 
   if (sc.linkType === 'S2G') {
-    const passes = findPasses(recA, cfg.groundStation, searchStart, sc.searchHours, cfg.groundStation.minElevationDeg);
-    if (!passes.length) throw new Error(`No pass above ${cfg.groundStation.minElevationDeg}° within ${sc.searchHours} h of ${searchStart.toISOString()}`);
-    pass = passes[0];
+    const passes = listPasses(cfg);
+    if (!passes.length) throw new Error(`No pass above ${cfg.groundStation.minElevationDeg}° within ${sc.passSearchDays} days of ${searchStart.toISOString()}`);
+    passIndex = 0;
+    const sel = Date.parse(sc.passRiseUtc || '');
+    if (isFinite(sel)) {
+      const k = passes.findIndex((p) => Math.abs(p.rise.getTime() - sel) < 300e3);
+      if (k >= 0) passIndex = k;
+      else passWarning = `Selected pass (${sc.passRiseUtc}) is not in the search window any more – using the first pass.`;
+    }
+    pass = passes[passIndex];
+    passCount = passes.length;
     t0 = pass.rise.getTime();
     t1 = Math.min(pass.set.getTime(), t0 + sc.maxSimDurationS * 1000);
   } else {
@@ -220,7 +244,7 @@ export function computeGeometry(cfg) {
     tleEpochA: tleEpoch(cfg.orbit.tleA1).toISOString(),
     tleAgeDaysA: (t0 - tleEpoch(cfg.orbit.tleA1).getTime()) / 86400e3,
     tleAgeDaysB: null,
-    pass: pass && { rise: pass.rise.toISOString(), set: pass.set.toISOString(), maxEl: pass.maxEl, tMax: pass.tMax.toISOString() },
+    pass: pass && { rise: pass.rise.toISOString(), set: pass.set.toISOString(), maxEl: pass.maxEl, tMax: pass.tMax.toISOString(), index: passIndex, count: passCount, warning: passWarning },
     rangeKm: new Float64Array(n), rateUradS: new Float64Array(n), paaUrad: new Float64Array(n),
     elevDeg: new Float64Array(n), azDeg: new Float64Array(n), sunElevDeg: new Float64Array(n),
     sunSepA: new Float64Array(n), sunSepB: new Float64Array(n),

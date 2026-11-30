@@ -44,7 +44,7 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 ### Geometry
 
 - **Real orbits:** enter a NORAD ID and press *Fetch TLE* (from CelesTrak), or paste a TLE. SGP4 propagation uses satellite.js.
-- **S2G:** finds the next pass over the ground station and samples it at 1 Hz. It shows the ground track, a sky plot, elevation, Sun separation, zenith/off-nadir angle, gimbal rates, range and LOS rate.
+- **S2G:** lists every pass above the minimum elevation within a configurable search window (default **2 days** after the search start). Pick one from the **Pass** selector; its rise time is saved in the JSON. The chosen pass is sampled at 1 Hz. It shows the ground track, a sky plot, elevation, Sun separation, zenith/off-nadir angle, gimbal rates, range and LOS rate.
 - **S2S:** two TLEs, or satellite B derived from A by mean-anomaly, RAAN or inclination offsets. Checks the Earth-grazing altitude, field of regard about a chosen body axis (nadir, zenith, ±velocity, ±cross-track), Sun exclusion and tracking rate in LVLH.
 - **Fixed synthetic geometry:** constant range and angular rate, when no orbit is needed.
 

@@ -1,7 +1,7 @@
 // UI controller: configuration form, JSON load/save, TLE retrieval, simulation runs and result rendering.
 import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig } from '../sim/config.js';
 import { PRESETS } from '../sim/presets.js';
-import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime } from '../sim/geometry.js';
+import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import * as C from './charts.js';
@@ -21,6 +21,7 @@ function loadStored() {
 function store() { try { localStorage.setItem(STORE_KEY, JSON.stringify(cfg)); } catch { /* storage unavailable */ } }
 
 // ------------------------------------------------------------------ form
+const PASS_INPUTS = /^(orbit\.tleA[12]|groundStation\.|scenario\.(startTimeUtc|assumedTleAgeDays|passSearchDays|geometryMode|linkType))/;
 const VIS_PATHS = /^(scenario\.linkType|scenario\.geometryMode|orbit\.satBSource|pat\.leader|terminals\.[AB]\.name)$/;
 
 function sectionTitle(sec) {
@@ -59,6 +60,40 @@ function buildForm() {
     panel.appendChild(d);
   }
   refreshVisibility();
+  refreshPassList();
+}
+
+// Populate the pass selector with all passes in the search window.
+function refreshPassList() {
+  const sel = document.getElementById('f_scenario_passRiseUtc');
+  const note = document.getElementById('passNote');
+  if (!sel || cfg.scenario.linkType !== 'S2G' || cfg.scenario.geometryMode !== 'tle') return;
+  sel.innerHTML = '';
+  let passes = [];
+  try { passes = listPasses(cfg); } catch (e) {
+    sel.innerHTML = '<option value="">– no passes –</option>';
+    if (note) { note.className = 'note err'; note.textContent = e.message; }
+    return;
+  }
+  const minEl = cfg.groundStation.minElevationDeg;
+  const first = document.createElement('option');
+  first.value = ''; first.textContent = passes.length ? 'First pass in the window' : '– no pass above the min elevation –';
+  sel.appendChild(first);
+  passes.forEach((p, k) => {
+    const o = document.createElement('option');
+    o.value = p.rise.toISOString();
+    o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}`;
+    sel.appendChild(o);
+  });
+  const cur = cfg.scenario.passRiseUtc;
+  const match = passes.find((p) => cur && Math.abs(p.rise.getTime() - Date.parse(cur)) < 300e3);
+  if (cur && !match) { cfg.scenario.passRiseUtc = ''; store(); }
+  sel.value = match ? match.rise.toISOString() : '';
+  if (note) {
+    note.className = 'note';
+    const start = resolveStartTime(cfg);
+    note.textContent = `${passes.length} pass${passes.length === 1 ? '' : 'es'} between ${start.toISOString().slice(0, 16).replace('T', ' ')}Z and +${cfg.scenario.passSearchDays} days.`;
+  }
 }
 
 function groupEl(text) {
@@ -79,7 +114,10 @@ function fieldEl(f) {
   wrap.appendChild(label);
   const val = getPath(cfg, f.path);
   let input;
-  if (f.type === 'select') {
+  if (f.type === 'pass') {
+    input = document.createElement('select');
+    wrap.classList.add('wide');
+  } else if (f.type === 'select') {
     input = document.createElement('select');
     for (const o of (typeof f.options === 'function' ? f.options(cfg) : f.options)) {
       const [v, l] = Array.isArray(o) ? o : [o, o];
@@ -97,7 +135,16 @@ function fieldEl(f) {
   }
   input.id = id;
   input.addEventListener('change', () => onFieldChange(f, input));
-  if (f.swap) {
+  if (f.type === 'pass') {
+    const row = document.createElement('div'); row.className = 'row';
+    row.appendChild(input);
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mini'; btn.textContent = 'Show';
+    btn.title = 'Show the geometry of the selected pass';
+    btn.onclick = showGeometryOnly;
+    row.appendChild(btn);
+    wrap.appendChild(row);
+    const note = document.createElement('div'); note.className = 'note'; note.id = 'passNote'; wrap.appendChild(note);
+  } else if (f.swap) {
     const row = document.createElement('div'); row.className = 'row';
     row.appendChild(input);
     const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mini'; btn.title = 'Swap leader and follower';
@@ -139,7 +186,7 @@ function tleNote(target) {
 function onFieldChange(f, input) {
   let v;
   if (f.type === 'bool') v = input.checked;
-  else if (f.type === 'select' || f.type === 'text') v = input.value;
+  else if (f.type === 'select' || f.type === 'text' || f.type === 'pass') v = input.value;
   else {
     if (input.value === '') { input.value = getPath(cfg, f.path); return; }
     v = Number(input.value);
@@ -147,6 +194,8 @@ function onFieldChange(f, input) {
   if (f.type === 'select' && typeof getPath(DEFAULT_CONFIG, f.path) === 'number') v = Number(v);
   setPath(cfg, f.path, v);
   store();
+  if (PASS_INPUTS.test(f.path)) refreshPassList();
+  if (f.type === 'pass') { showGeometryOnly(); return; }
   if (f.path === 'scenario.linkType') buildForm();
   else if (VIS_PATHS.test(f.path)) refreshVisibility();
   if (f.path.startsWith('orbit.') || f.path.startsWith('scenario.')) document.querySelectorAll('.field .note').forEach((n) => {
@@ -376,7 +425,7 @@ function renderSummary(c, g, r) {
   const end = new Date(Date.parse(g.t0) + (g.n - 1) * 1000).toISOString();
   add('Link type', c.scenario.linkType === 'S2G' ? 'Space to ground' : 'Space to space');
   add('Window', g.mode === 'fixed' ? `${g.n - 1} s (fixed geometry)` : `${g.t0.slice(0, 19)}Z → ${end.slice(11, 19)}Z (${g.n - 1} s)`);
-  if (g.pass) add('Pass', `max elevation ${g.pass.maxEl.toFixed(1)}° at ${g.pass.tMax.slice(11, 19)}Z`);
+  if (g.pass) add('Pass', `${g.pass.count ? `#${g.pass.index + 1} of ${g.pass.count} · ` : ''}max elevation ${g.pass.maxEl.toFixed(1)}° at ${g.pass.tMax.slice(11, 19)}Z${g.pass.warning ? ` <span class="neg">${escapeHtml(g.pass.warning)}</span>` : ''}`);
   let firstOk = -1;
   for (let i = 0; i < g.n; i++) if (!g.violA[i] && !g.violB[i]) { firstOk = i; break; }
   add('t_START (commanded)', firstOk < 0 ? '<span class="neg">never – no common window</span>' : `t = ${firstOk + c.pat.startDelayS} s (${tAbs(g, firstOk + c.pat.startDelayS)})`);
