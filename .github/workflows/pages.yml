@@ -28,6 +28,12 @@ jobs:
           mkdir -p _site
           cp -r index.html css src presets LICENSE _site/
           touch _site/.nojekyll
+          # Cache busting: every deploy gets new URLs for scripts, styles and the worker
+          V=$(echo "$GITHUB_SHA" | cut -c1-7)
+          find _site/src -name '*.js' -print0 | xargs -0 sed -i -E "s#(from '\.{1,2}/[^']+\.js)'#\1?v=$V'#g; s#(new URL\('\.{1,2}/[^']+\.js)'#\1?v=$V'#g"
+          sed -i -E "s#(src/ui/app\.js)\"#\1?v=$V\"#; s#(css/style\.css)\"#\1?v=$V\"#; s#__APP_VERSION__#$V#" _site/index.html
+          grep -c "?v=$V" _site/index.html
+          grep -rho "?v=$V" _site/src | wc -l
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
