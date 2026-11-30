@@ -86,3 +86,9 @@ presets/*.json                example configurations
 ## Deployment
 
 `.github/workflows/pages.yml` runs the tests and publishes the site to GitHub Pages on every push to `main`. In the repository settings, Pages must have **Source: GitHub Actions** selected.
+
+## License
+
+Copyright 2026 UsulNaib. Licensed under the [Apache License, Version 2.0](LICENSE).
+
+The bundled `src/vendor/satellite.es.js` (satellite.js) is under the MIT license; see `src/vendor/LICENSE.md`.
