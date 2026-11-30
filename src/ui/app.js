@@ -192,6 +192,7 @@ async function fetchWeather() {
     store();
     buildForm();
     setStatus('Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
+    if (last) { last = null; showGeometryOnly(); } // refresh the geometry panel with the new forecast
   } catch (e) {
     updateWeatherNote(`Could not fetch the forecast: ${e.message}`, true);
   }
