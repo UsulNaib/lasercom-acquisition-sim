@@ -596,25 +596,65 @@ function refreshVisibility() {
   }
 }
 
+// TLEs fetched from CelesTrak are cached in the browser. CelesTrak updates its data about every
+// 2 hours and answers repeated downloads inside that window with HTTP 403; its usage policy asks
+// clients to stop on any non-200 answer. So: reuse a recent download and never retry automatically.
+const TLE_CACHE_KEY = 'octpat.tleCache.v1';
+const TLE_REFRESH_MS = 2 * 3600e3;
+const tleCache = () => { try { return JSON.parse(localStorage.getItem(TLE_CACHE_KEY) || '{}'); } catch { return {}; } };
+function tleCachePut(id, tle) {
+  const c = tleCache();
+  c[id] = { ...tle, fetchedUtc: new Date().toISOString() };
+  try { localStorage.setItem(TLE_CACHE_KEY, JSON.stringify(c)); } catch { /* ignore */ }
+}
+
+function applyTle(id, target, tle) {
+  if (target === 'A') { cfg.orbit.noradIdA = id; cfg.orbit.tleA1 = tle.line1; cfg.orbit.tleA2 = tle.line2; }
+  else { cfg.orbit.noradIdB = id; cfg.orbit.tleB1 = tle.line1; cfg.orbit.tleB2 = tle.line2; }
+  if (applyAutoAtmosphere()) { /* pass list may change with a new orbit */ }
+  store();
+  buildForm();
+  return document.querySelector(`#f_orbit_noradId${target}`).closest('.field').querySelector('.note');
+}
+
+const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 90 ? `${m} min` : `${(m / 60).toFixed(1)} h`; };
+
 async function fetchTle(id, target, wrap) {
   const note = wrap.querySelector('.note');
   if (!(id > 0)) { note.textContent = 'Enter a NORAD catalogue number first.'; note.className = 'note err'; return; }
+  const cached = tleCache()[id];
+  if (cached && Date.now() - Date.parse(cached.fetchedUtc) < TLE_REFRESH_MS) {
+    const n = applyTle(id, target, cached);
+    n.className = 'note';
+    n.textContent = `${cached.name || 'TLE'} from the download ${ago(cached.fetchedUtc)} ago (CelesTrak updates about every 2 h, so this is still current). ${tleNote(target)}.`;
+    return;
+  }
   note.className = 'note'; note.textContent = 'Fetching TLE from CelesTrak…';
   try {
     const res = await fetch(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${encodeURIComponent(id)}&FORMAT=TLE`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const txt = await res.text();
+    const txt = await res.text().catch(() => '');
+    if (!res.ok) {
+      const why = txt && txt.length < 200 ? ` – "${txt.trim()}"` : '';
+      const err = new Error(`HTTP ${res.status}${why}`);
+      err.status = res.status;
+      throw err;
+    }
     if (/no gp data/i.test(txt)) throw new Error('CelesTrak has no TLE for this NORAD ID');
     const tle = parseTleText(txt);
-    if (target === 'A') { cfg.orbit.noradIdA = id; cfg.orbit.tleA1 = tle.line1; cfg.orbit.tleA2 = tle.line2; }
-    else { cfg.orbit.noradIdB = id; cfg.orbit.tleB1 = tle.line1; cfg.orbit.tleB2 = tle.line2; }
-    store();
-    buildForm();
-    const n2 = document.querySelector(`#f_orbit_noradId${target}`).closest('.field').querySelector('.note');
-    n2.textContent = `${tle.name || 'TLE'} loaded. ${tleNote(target)}. Tip: press "Now" at the search start to simulate the next pass.`;
+    tleCachePut(id, tle);
+    const n = applyTle(id, target, tle);
+    n.textContent = `${tle.name || 'TLE'} loaded. ${tleNote(target)}. Tip: press "Now" at the search start to simulate the next pass.`;
   } catch (e) {
+    if (cached) {
+      const n = applyTle(id, target, cached);
+      n.className = 'note';
+      n.textContent = `CelesTrak refused a new download (${e.message}); using the TLE downloaded ${ago(cached.fetchedUtc)} ago. ${tleNote(target)}.`;
+      return;
+    }
     note.className = 'note err';
-    note.textContent = `Could not fetch the TLE (${e.message}). Paste the two TLE lines below instead.`;
+    note.textContent = e.status === 403
+      ? `CelesTrak refused the download (${e.message}). It allows a new download of the same data only after its next update (about every 2 hours) and blocks repeated requests. Try again later, or paste the two TLE lines below (e.g. from celestrak.org or space-track.org).`
+      : `Could not fetch the TLE (${e.message}). Paste the two TLE lines below instead.`;
   }
 }
 
