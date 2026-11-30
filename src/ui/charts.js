@@ -26,6 +26,11 @@ function niceTicks(min, max, count = 6) {
   return ticks;
 }
 
+// Min/max without spreading the array into arguments (large arrays overflow the call stack,
+// especially in Safari/WebKit).
+export function arrMin(a, f = (x) => x) { let m = Infinity; for (const v of a) { const x = f(v); if (x < m) m = x; } return m; }
+export function arrMax(a, f = (x) => x) { let m = -Infinity; for (const v of a) { const x = f(v); if (x > m) m = x; } return m; }
+
 export function fmtNum(v, digits = 3) {
   if (v === null || v === undefined || !isFinite(v)) return '–';
   const a = Math.abs(v);
@@ -295,7 +300,7 @@ export function hbars(container, items, opts = {}) {
   if (!items.length) { container.innerHTML = '<p class="muted">No failed attempts.</p>'; return; }
   const rowH = 22;
   const g = setup(container, 20 + items.length * (rowH + 6) + 26, { l: opts.labelW || 170, t: 6, b: 28 });
-  const max = Math.max(...items.map((i) => i.value));
+  const max = arrMax(items, (i) => i.value);
   const xs = scale(0, max * 1.1, g.m.l, g.m.l + g.pw);
   const { ctx } = g;
   axes(g, xs, null, opts.xLabel, null, (v) => (Number.isInteger(v) ? v : ''));

@@ -504,8 +504,8 @@ async function run() {
     last = await runJob(snapshot, `Running ${snapshot.scenario.runs} Monte Carlo runs`);
     lastCompare = null;
     setStatus(`Done: ${snapshot.scenario.runs} runs in ${(last.result.stats.elapsedMs / 1000).toFixed(1)} s. Detailed run #${last.result.trace.run}.`);
-    renderAll();
-  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); }
+  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); setBusy(false); return; }
+  try { renderAll(); } catch (e) { setStatus('The simulation finished, but the results could not be displayed.'); showErrors([`Display error: ${e.message}`]); }
   setBusy(false);
 }
 
@@ -527,8 +527,8 @@ async function compareLeaders() {
     lastCompare = out;
     last = out[base.pat.leader];
     setStatus(`Done: compared both leader choices with ${base.scenario.runs} runs each (same random seed). Details below are for the configured leader: ${leaderName(base, base.pat.leader)}.`);
-    renderAll();
-  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); }
+  } catch (e) { setStatus('Simulation failed.'); showErrors([e.message]); setBusy(false); return; }
+  try { renderAll(); } catch (e) { setStatus('The simulation finished, but the results could not be displayed.'); showErrors([`Display error: ${e.message}`]); }
   setBusy(false);
 }
 
@@ -666,7 +666,7 @@ function renderSummary(c, g, r) {
     else if (c.weather.enabled) add('Clouds', 'forecast enabled');
     else add('Clouds', c.atmosphere.cloudCoverFraction > 0 ? `manual: ${(c.atmosphere.cloudCoverFraction * 100).toFixed(0)}% blocked, mean ${c.atmosphere.cloudMeanBlockS} s` : 'clear sky (manual setting)');
   }
-  const mn = (a) => Math.min(...a), mx = (a) => Math.max(...a);
+  const mn = (a) => C.arrMin(a), mx = (a) => C.arrMax(a);
   add('Range', `${mn(g.rangeKm).toFixed(0)} – ${mx(g.rangeKm).toFixed(0)} km`);
   add('LOS angular rate', `max ${fmtUrad(mx(g.rateUradS))}/s (1 ms clock error ≙ ${(mx(g.rateUradS) / 1000).toFixed(1)} µrad)`);
   add('Point-ahead angle', `max ${mx(g.paaUrad).toFixed(1)} µrad`);
@@ -886,12 +886,12 @@ function renderAcq(c, g, r) {
 
 function renderScan(c, g, r) {
   const tr = r.trace;
-  const all = [...tr.scan.A, ...tr.scan.B];
+  const nScan = tr.scan.A.length + tr.scan.B.length;
   const slider = $('scanSlider');
-  if (!all.length) {
+  if (!nScan) {
     for (const id of ['A', 'B']) $(`scan${id}`).innerHTML = '<p class="muted small">No acquisition activity in this run.</p>';
   } else {
-    const tmin = Math.min(...all.map((p) => p[0])), tmax = Math.max(...all.map((p) => p[0]));
+    const tmin = Math.min(C.arrMin(tr.scan.A, (p) => p[0]), C.arrMin(tr.scan.B, (p) => p[0])), tmax = Math.max(C.arrMax(tr.scan.A, (p) => p[0]), C.arrMax(tr.scan.B, (p) => p[0]));
     const firstEnd = tr.attempts[0] && tr.attempts[0].end ? Math.min(tr.attempts[0].end, tmax) : tmax;
     slider.min = tmin; slider.max = tmax; slider.step = 0.05;
     if (!slider.dataset.touched || +slider.value > tmax || +slider.value < tmin) slider.value = firstEnd;
