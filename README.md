@@ -1,0 +1,88 @@
+# OCT PAT Acquisition Simulator
+
+A browser-based Monte Carlo simulator for **leader/follower (lead/follow) acquisition** between two optical communication terminals. It is modelled on the time-scheduled, beaconless pointing, acquisition and tracking (PAT) state machine of the public **SDA Optical Communications Terminal (OCT) Standard v3.x**. It covers **space-to-ground** and **space-to-space** links.
+
+**Live app:** https://usulnaib.github.io/oct-pat-simulator/
+
+The simulator estimates the probability that acquisition succeeds, and how long it takes, for a given timing sequence. It includes realistic imperfections and the real pass geometry. The terminal states are simulated over the **whole pass or link window**, so you can see reacquisition after a terminal hits an angular limit, the keyhole or the Sun-exclusion zone.
+
+> Parameter values in the examples are illustrative, not normative. The state machine follows the public description of the standard. Its detection, tracking and loss logic is a model, not a vendor implementation.
+
+## What is simulated
+
+### State machine (per terminal, on its own clock)
+
+| # | State | Behaviour in the model |
+|---|-------|------------------------|
+| 2 | Standby | The terminal is configured and waits for the commanded common start time `t_START`. |
+| 3 | Phase 1A | **The leader scans** an Archimedean spiral (constant linear velocity) over the uncertainty cone `TUC`. **The follower stares** with its acquisition sensor. Each hit corrects the follower's pointing to the measured direction and shrinks its uncertainty. Duration `δA1`. |
+| 4 | Phase 1B | The roles reverse: the follower scans its remaining cone (small if it had a hit), and the leader detects and corrects. Duration `δA1B`. |
+| 5 | Phase 2 | The leader, the follower or both scan (both only if both can transmit and receive simultaneously). The terminal moves to fine acquisition when the partner falls inside its fine-sensor FOV above the fine-sensor threshold. Timeout `δMax2` leads to Prepare. |
+| 6 | Fine acquisition | Narrow communication beam with a small scan until the terminal locks. Closed-loop tracking runs, and once the signal stays above the tracking threshold for the stable time the terminal moves to Communication. Timeout `δMaxFA` leads to Prepare. |
+| 7 | Communication | Tracking continues. If the signal stays below the tracking threshold for longer than the loss timeout, the terminal returns to fine acquisition. |
+| 9 | Prepare | The terminal waits for the next start slot on the grid `t_START + k·ΩA`, at least `max(δA, settle time)` ahead. With `ΩA = 0` it goes to Stop. |
+| 10 | Inhibit *(model addition)* | A terminal's own constraint is violated: elevation, keyhole, Sun exclusion, field of regard, tracking rate or Earth blockage. Its laser is off. When the constraint clears, the terminal goes to Prepare. |
+
+There is **no side channel**. The two terminals interact only through the light they send, and each schedules its phases from its own imperfect clock.
+
+**Warm start:** if a terminal tracked recently and its estimated uncertainty (tracking residual plus growth since the last track) is below a threshold, it skips Phase 1 and starts in Phase 2.
+
+### Imperfections
+
+- **Imperfect time synchronisation:** each terminal has a random clock offset and drift. This shifts the phase schedule and also creates a pointing error equal to the LOS angular rate × clock error (up to ~18 µrad per ms for a LEO overhead pass).
+- **Pointing errors:** a static bias per axis and white jitter per axis.
+- **Old orbit information:** a TLE-based partner ephemeris has an along-track error that grows with TLE age (`σ = a + b·age + c·age²`), plus a cross-track fraction. It is converted to angle with the actual range, so the error drifts along the pass. Alternatively a terminal can use a precise ephemeris error.
+- **Fluctuating laser power:** an Ornstein-Uhlenbeck process in dB per transmitter.
+- **Atmosphere (S2G):** elevation-dependent attenuation, and log-normal scintillation for uplink and downlink scaled with airmass^(11/6), each with its own correlation time.
+- **Point-ahead error**, **centroid errors**, **tracking residual** and **uncertainty growth** after a fix.
+- **Gaussian beam link budget:** `P_rx = P_tx · 2/(π w² R²) · A_rx · losses · exp(−2θ²/w²)`, with separate acquisition and communication divergences.
+
+### Geometry
+
+- **Real orbits:** enter a NORAD ID and press *Fetch TLE* (from CelesTrak), or paste a TLE. SGP4 propagation uses satellite.js.
+- **S2G:** finds the next pass over the ground station and samples it at 1 Hz. It shows the ground track, a sky plot, elevation, Sun separation, zenith/off-nadir angle, gimbal rates, range and LOS rate.
+- **S2S:** two TLEs, or satellite B derived from A by mean-anomaly, RAAN or inclination offsets. Checks the Earth-grazing altitude, field of regard about a chosen body axis (nadir, zenith, ±velocity, ±cross-track), Sun exclusion and tracking rate in LVLH.
+- **Fixed synthetic geometry:** constant range and angular rate, when no orbit is needed.
+
+### Outputs
+
+- P(link established), P(acquired within the requirement, default 100 s), and P(first attempt succeeds), each with Wilson 95 % confidence intervals.
+- Acquisition-time CDF, failure causes, cold/warm attempt success, mean availability and mean number of reacquisitions.
+- Gantt timeline of both terminals' states, the link-up state and the constraint windows for a selected run.
+- State probability versus time over all runs.
+- Scan view in angle space: leader and follower spirals per phase, the receivers' boresight error and the hits. Use the time slider to step through.
+- Received power and pointing-error traces.
+- Per-run table and a results JSON export.
+
+## Configuration files
+
+Every parameter is editable in the web interface. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/). The last configuration is also kept in the browser's local storage.
+
+## Run locally
+
+```bash
+npm start        # serves the folder on http://localhost:8000 (python3 http.server)
+npm test         # node:test unit tests for the simulation core (no dependencies)
+```
+
+The app is plain ES modules with no build step. The Monte Carlo runs in a Web Worker. Leaflet (for the map) is loaded from unpkg.
+
+## Project layout
+
+```
+index.html, css/style.css     UI shell
+src/ui/app.js                 form generation, JSON load/save, TLE fetch, rendering
+src/ui/charts.js              canvas charts with hover tooltips (line, stacked area, Gantt, sky plot, scan view)
+src/sim/config.js             defaults, form schema, normalisation
+src/sim/geometry.js           SGP4, pass search, Sun, constraints
+src/sim/pat.js                one Monte Carlo realisation of the PAT state machine
+src/sim/montecarlo.js         Monte Carlo driver and statistics
+src/sim/linkbudget.js         nominal link budget table
+src/sim/worker.js             Web Worker entry
+src/vendor/satellite.es.js    satellite.js 5 (MIT)
+presets/*.json                example configurations
+```
+
+## Deployment
+
+`.github/workflows/pages.yml` runs the tests and publishes the site to GitHub Pages on every push to `main`. In the repository settings, Pages must have **Source: GitHub Actions** selected.

@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { makeRng } from '../src/sim/rng.js';
+import { DEFAULT_CONFIG, deepClone, normalizeConfig, validateConfig, SCHEMA, getPath } from '../src/sim/config.js';
+import { tleChecksum, offsetTle, makeSatrec, computeGeometry, parseTleText, tleEpoch, VIOL } from '../src/sim/geometry.js';
+import { simulateRun, ST } from '../src/sim/pat.js';
+import { runMonteCarlo, wilson } from '../src/sim/montecarlo.js';
+import { PRESETS } from '../src/sim/presets.js';
+
+const base = () => deepClone(DEFAULT_CONFIG);
+const quick = (c, runs = 8) => { c.scenario.runs = runs; return runMonteCarlo(c, computeGeometry(c)).stats; };
+
+test('rng is deterministic per seed', () => {
+  const a = makeRng(7), b = makeRng(7);
+  for (let i = 0; i < 100; i++) assert.equal(a.normal(), b.normal());
+});
+
+test('TLE checksum, parsing and offset', () => {
+  const c = base();
+  assert.equal(tleChecksum(c.orbit.tleA1), +c.orbit.tleA1[68]);
+  assert.equal(tleChecksum(c.orbit.tleA2), +c.orbit.tleA2[68]);
+  const [, l2] = offsetTle(c.orbit.tleA1, c.orbit.tleA2, { dM: 10, dRaan: 5 });
+  assert.equal(l2.length, 69);
+  assert.equal(tleChecksum(l2), +l2[68]);
+  assert.ok(makeSatrec(c.orbit.tleA1, l2));
+  const t = parseTleText(`ISS (ZARYA)\n${c.orbit.tleA1}\n${c.orbit.tleA2}\n`);
+  assert.equal(t.name, 'ISS (ZARYA)');
+  assert.equal(tleEpoch(c.orbit.tleA1).toISOString().slice(0, 10), '2008-09-20');
+});
+
+test('config normalisation fills missing keys and every schema path exists', () => {
+  const c = normalizeConfig({ pat: { tucUrad: 999 } });
+  assert.equal(c.pat.tucUrad, 999);
+  assert.equal(c.terminals.B.txPowerW, DEFAULT_CONFIG.terminals.B.txPowerW);
+  assert.deepEqual(normalizeConfig(JSON.parse(JSON.stringify(c))), c);
+  for (const sec of SCHEMA) for (const f of sec.fields) if (f.path) assert.notEqual(getPath(c, f.path), undefined, f.path);
+  assert.deepEqual(validateConfig(c), []);
+});
+
+test('S2G geometry finds an ISS pass and flags low elevation', () => {
+  const g = computeGeometry(base());
+  assert.ok(g.pass && g.pass.maxEl > 15);
+  assert.ok(g.violB[0] & VIOL.ELEV);
+  const iMax = g.elevDeg.indexOf(Math.max(...g.elevDeg));
+  assert.ok(g.rangeKm[iMax] < g.rangeKm[0]);
+});
+
+test('ideal terminals always acquire after the scheduled phase 1', () => {
+  const c = base();
+  for (const id of ['A', 'B']) Object.assign(c.terminals[id], { pointingBiasUrad: 0, pointingJitterUrad: 0, clockSyncSigmaMs: 0, clockDriftPpm: 0, txPowerFluctDb: 0, usesTleForPartner: false, preciseEphemErrKm: 0 });
+  const s = quick(c, 5);
+  assert.equal(s.pLink, 1);
+  const expect = c.pat.delta1A + c.pat.delta1B;
+  assert.ok(s.acqMedian >= expect && s.acqMedian < expect + 5, `acq ${s.acqMedian}`);
+});
+
+test('large time-sync error degrades acquisition probability', () => {
+  const good = quick(base(), 10);
+  const c = base();
+  c.terminals.A.clockSyncSigmaMs = 3000;
+  const bad = quick(c, 10);
+  assert.ok(bad.pLink < good.pLink, `${bad.pLink} vs ${good.pLink}`);
+});
+
+test('old TLE (stale orbit knowledge) degrades acquisition', () => {
+  const c = base();
+  c.scenario.startTimeUtc = '';
+  c.scenario.assumedTleAgeDays = 0.2;
+  const fresh = quick(c, 10);
+  c.ephemeris.tleErrGrowthKmPerDay = 8; // same pass, much worse knowledge
+  const stale = quick(c, 10);
+  assert.ok(stale.pLink < fresh.pLink, `${stale.pLink} vs ${fresh.pLink}`);
+});
+
+test('no retry when the acquisition period is zero', () => {
+  const c = base();
+  c.pat.omegaA = 0;
+  c.terminals.A.clockSyncSigmaMs = 3000;
+  const g = computeGeometry(c);
+  for (let r = 0; r < 5; r++) assert.ok(simulateRun(c, g, r).attempts.length <= 1);
+});
+
+test('keyhole forces an inhibit and a reacquisition', () => {
+  const c = PRESETS['s2g-keyhole'].make();
+  const g = computeGeometry(c);
+  const r = simulateRun(c, g, 0, true);
+  assert.ok(r.linkUps >= 2, `link-ups ${r.linkUps}`);
+  assert.ok(r.trace.seg.B.some((s) => s[2] === ST.INHIBIT && s[0] > 200));
+});
+
+test('all presets run', () => {
+  for (const [k, p] of Object.entries(PRESETS)) {
+    const s = quick(p.make(), 2);
+    assert.ok(s.runs === 2, k);
+  }
+});
+
+test('Wilson interval brackets the estimate', () => {
+  const [lo, hi] = wilson(8, 10);
+  assert.ok(lo < 0.8 && hi > 0.8 && hi <= 1);
+});

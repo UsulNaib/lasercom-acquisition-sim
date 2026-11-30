@@ -1,0 +1,583 @@
+// UI controller: configuration form, JSON load/save, TLE retrieval, simulation runs and result rendering.
+import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig } from '../sim/config.js';
+import { PRESETS } from '../sim/presets.js';
+import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime } from '../sim/geometry.js';
+import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
+import { linkBudgetTable } from '../sim/linkbudget.js';
+import * as C from './charts.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE_KEY = 'octpat.config.v1';
+const openState = {};
+let cfg = loadStored() || deepClone(DEFAULT_CONFIG);
+let last = null; // { cfg, geom, result }
+let worker = null;
+let jobId = 0;
+
+function loadStored() {
+  try { const s = localStorage.getItem(STORE_KEY); return s ? normalizeConfig(JSON.parse(s)) : null; } catch { return null; }
+}
+function store() { try { localStorage.setItem(STORE_KEY, JSON.stringify(cfg)); } catch { /* storage unavailable */ } }
+
+// ------------------------------------------------------------------ form
+const VIS_PATHS = /^(scenario\.linkType|scenario\.geometryMode|orbit\.satBSource|pat\.leader|terminals\.[AB]\.name)$/;
+
+function sectionTitle(sec) {
+  if (sec.id === 'termA' || sec.id === 'termB') {
+    const id = sec.id.slice(-1);
+    const role = cfg.pat.leader === id ? 'leader' : 'follower';
+    const kind = cfg.scenario.linkType === 'S2G' ? (id === 'A' ? 'space' : 'ground') : 'space';
+    return `Terminal ${id} – ${cfg.terminals[id].name} (${kind}, ${role})`;
+  }
+  return sec.title;
+}
+
+function buildForm() {
+  const panel = $('configPanel');
+  panel.innerHTML = '';
+  for (const sec of SCHEMA) {
+    const d = document.createElement('details');
+    d.className = 'sec';
+    d.open = openState[sec.id] ?? !!sec.open;
+    d.addEventListener('toggle', () => { openState[sec.id] = d.open; });
+    d._show = sec.show; d._sec = sec;
+    const sum = document.createElement('summary');
+    sum.textContent = sectionTitle(sec);
+    d.appendChild(sum);
+    const body = document.createElement('div');
+    body.className = 'body';
+    for (const f of sec.fields) body.appendChild(f.group ? groupEl(f.group) : fieldEl(f));
+    if (sec.id === 'orbit') {
+      const b = document.createElement('div');
+      b.className = 'field wide';
+      b.innerHTML = '<button class="ghost" type="button">Find pass &amp; show geometry</button><div class="note" id="geoNote"></div>';
+      b.querySelector('button').onclick = showGeometryOnly;
+      body.appendChild(b);
+    }
+    d.appendChild(body);
+    panel.appendChild(d);
+  }
+  refreshVisibility();
+}
+
+function groupEl(text) {
+  const el = document.createElement('div');
+  el.className = 'grouphdr';
+  el.textContent = text;
+  return el;
+}
+
+function fieldEl(f) {
+  const wrap = document.createElement('div');
+  wrap.className = 'field' + (f.mono || f.path === 'scenario.startTimeUtc' ? ' wide' : '');
+  wrap._show = f.show;
+  const id = 'f_' + f.path.replace(/\./g, '_');
+  const label = document.createElement('label');
+  label.htmlFor = id;
+  label.innerHTML = `${f.label}${f.unit ? ` <span class="unit">[${f.unit}]</span>` : ''}`;
+  wrap.appendChild(label);
+  const val = getPath(cfg, f.path);
+  let input;
+  if (f.type === 'select') {
+    input = document.createElement('select');
+    for (const o of f.options) {
+      const [v, l] = Array.isArray(o) ? o : [o, o];
+      const opt = document.createElement('option'); opt.value = v; opt.textContent = l; input.appendChild(opt);
+    }
+    input.value = val;
+  } else if (f.type === 'bool') {
+    input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!val;
+  } else if (f.type === 'text') {
+    input = document.createElement('input'); input.type = 'text'; input.value = val ?? ''; input.spellcheck = false;
+  } else {
+    input = document.createElement('input'); input.type = 'number'; input.step = f.step ?? 'any';
+    if (f.min !== undefined) input.min = f.min;
+    input.value = val ?? '';
+  }
+  input.id = id;
+  input.addEventListener('change', () => onFieldChange(f, input));
+  if (f.type === 'norad' || f.path === 'scenario.startTimeUtc') {
+    const row = document.createElement('div'); row.className = 'row';
+    row.appendChild(input);
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'mini';
+    if (f.type === 'norad') {
+      btn.textContent = 'Fetch TLE';
+      btn.onclick = () => fetchTle(Number(input.value), f.target, wrap);
+    } else {
+      btn.textContent = 'Now';
+      btn.onclick = () => { input.value = new Date().toISOString().slice(0, 19) + 'Z'; onFieldChange(f, input); };
+    }
+    row.appendChild(btn);
+    wrap.appendChild(row);
+    const note = document.createElement('div'); note.className = 'note'; wrap.appendChild(note);
+    if (f.type === 'norad') note.textContent = tleNote(f.target);
+  } else wrap.appendChild(input);
+  if (f.help) { const h = document.createElement('div'); h.className = 'help'; h.textContent = f.help; wrap.appendChild(h); }
+  return wrap;
+}
+
+function tleNote(target) {
+  try {
+    const l1 = target === 'A' ? cfg.orbit.tleA1 : cfg.orbit.tleB1;
+    if (!l1) return '';
+    const ep = tleEpoch(l1);
+    const start = resolveStartTime(cfg);
+    return `Epoch ${ep.toISOString().slice(0, 19)}Z · age at search start ${((start - ep) / 864e5).toFixed(2)} d`;
+  } catch { return ''; }
+}
+
+function onFieldChange(f, input) {
+  let v;
+  if (f.type === 'bool') v = input.checked;
+  else if (f.type === 'select' || f.type === 'text') v = input.value;
+  else {
+    if (input.value === '') { input.value = getPath(cfg, f.path); return; }
+    v = Number(input.value);
+  }
+  if (f.type === 'select' && typeof getPath(DEFAULT_CONFIG, f.path) === 'number') v = Number(v);
+  setPath(cfg, f.path, v);
+  store();
+  if (VIS_PATHS.test(f.path)) refreshVisibility();
+  if (f.path.startsWith('orbit.') || f.path.startsWith('scenario.')) document.querySelectorAll('.field .note').forEach((n) => {
+    const fld = n.closest('.field');
+    const inp = fld && fld.querySelector('input');
+    if (inp && inp.id === 'f_orbit_noradIdA') n.textContent = tleNote('A');
+    if (inp && inp.id === 'f_orbit_noradIdB') n.textContent = tleNote('B');
+  });
+  if (last) setStatus('Configuration changed – press <b>Run simulation</b> to update the results.');
+}
+
+function refreshVisibility() {
+  for (const d of document.querySelectorAll('#configPanel details.sec')) {
+    d.hidden = d._show ? !d._show(cfg) : false;
+    d.querySelector('summary').textContent = sectionTitle(d._sec);
+    for (const fe of d.querySelectorAll('.field')) fe.hidden = fe._show ? !fe._show(cfg) : false;
+  }
+}
+
+async function fetchTle(id, target, wrap) {
+  const note = wrap.querySelector('.note');
+  if (!(id > 0)) { note.textContent = 'Enter a NORAD catalogue number first.'; note.className = 'note err'; return; }
+  note.className = 'note'; note.textContent = 'Fetching TLE from CelesTrak…';
+  try {
+    const res = await fetch(`https://celestrak.org/NORAD/elements/gp.php?CATNR=${encodeURIComponent(id)}&FORMAT=TLE`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const txt = await res.text();
+    if (/no gp data/i.test(txt)) throw new Error('CelesTrak has no TLE for this NORAD ID');
+    const tle = parseTleText(txt);
+    if (target === 'A') { cfg.orbit.noradIdA = id; cfg.orbit.tleA1 = tle.line1; cfg.orbit.tleA2 = tle.line2; }
+    else { cfg.orbit.noradIdB = id; cfg.orbit.tleB1 = tle.line1; cfg.orbit.tleB2 = tle.line2; }
+    store();
+    buildForm();
+    const n2 = document.querySelector(`#f_orbit_noradId${target}`).closest('.field').querySelector('.note');
+    n2.textContent = `${tle.name || 'TLE'} loaded. ${tleNote(target)}. Tip: press "Now" at the search start to simulate the next pass.`;
+  } catch (e) {
+    note.className = 'note err';
+    note.textContent = `Could not fetch the TLE (${e.message}). Paste the two TLE lines below instead.`;
+  }
+}
+
+// ------------------------------------------------------------------ status
+function setStatus(html) { $('status').innerHTML = html; }
+function showErrors(list) {
+  const el = $('errors');
+  el.hidden = !list.length;
+  el.innerHTML = list.map((e) => `<div>${escapeHtml(e)}</div>`).join('');
+}
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ------------------------------------------------------------------ run
+function getWorker() {
+  if (!worker) {
+    worker = new Worker(new URL('../sim/worker.js', import.meta.url), { type: 'module' });
+    worker.onerror = (e) => { showErrors([`Worker error: ${e.message || 'failed to start'}`]); $('btnRun').disabled = false; };
+  }
+  return worker;
+}
+
+function run() {
+  const errs = validateConfig(cfg);
+  showErrors(errs);
+  if (errs.length) return;
+  const snapshot = deepClone(cfg);
+  const id = ++jobId;
+  const w = getWorker();
+  $('btnRun').disabled = true;
+  setStatus(`Running ${snapshot.scenario.runs} Monte Carlo runs… <progress id="prog" max="1" value="0"></progress>`);
+  w.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.id !== id) return;
+    if (m.type === 'progress') { const p = $('prog'); if (p) p.value = m.k / m.n; setStatus(`Running Monte Carlo… run ${m.k} of ${m.n} <progress id="prog" max="1" value="${m.k / m.n}"></progress>`); }
+    else if (m.type === 'error') { $('btnRun').disabled = false; setStatus('Simulation failed.'); showErrors([m.message]); }
+    else if (m.type === 'done') {
+      $('btnRun').disabled = false;
+      last = { cfg: snapshot, geom: m.geom, result: m.result };
+      setStatus(`Done: ${snapshot.scenario.runs} runs in ${(m.result.stats.elapsedMs / 1000).toFixed(1)} s. Detailed run #${m.result.trace.run}.`);
+      renderAll();
+    }
+  };
+  w.postMessage({ id, cfg: snapshot });
+}
+
+function showGeometryOnly() {
+  const note = $('geoNote');
+  try {
+    const errs = validateConfig(cfg);
+    if (errs.length) throw new Error(errs.join('; '));
+    const geom = geometryToPlain(computeGeometry(deepClone(cfg)));
+    last = { cfg: deepClone(cfg), geom, result: null };
+    note.className = 'note';
+    note.textContent = geom.pass ? `Pass ${geom.pass.rise.slice(0, 19)}Z, max el ${geom.pass.maxEl.toFixed(1)}°` : `Window from ${geom.t0.slice(0, 19)}Z`;
+    showErrors([]);
+    renderAll();
+  } catch (e) {
+    note.className = 'note err'; note.textContent = e.message;
+  }
+}
+
+// ------------------------------------------------------------------ rendering
+const tAbs = (g, t) => new Date(Date.parse(g.t0) + t * 1000).toISOString().slice(11, 19) + 'Z';
+const tipT = (g) => (t) => `t = ${(+t).toFixed(1)} s · ${tAbs(g, t)}`;
+const pct = (x) => (x === null || x === undefined ? '–' : `${(x * 100).toFixed(1)}%`);
+const roleOf = (c, id) => (c.pat.leader === id ? 'Leader' : 'Follower');
+const termLabel = (c, id) => `${id} · ${roleOf(c, id)}`;
+
+function renderAll() {
+  if (!last) return;
+  const { cfg: c, geom: g, result: r } = last;
+  for (const id of ['cardSummary', 'cardGeometry']) $(id).hidden = false;
+  for (const id of ['cardTimeline', 'cardAcq', 'cardScan', 'cardRuns']) $(id).hidden = !r;
+  renderSummary(c, g, r);
+  renderGeometry(c, g);
+  if (r) { renderTimeline(c, g, r); renderAcq(c, g, r); renderScan(c, g, r); renderRuns(c, r); }
+}
+
+function kpi(label, value, ci) {
+  return `<div class="kpi"><div class="v">${value}</div><div class="l">${label}</div>${ci ? `<div class="ci">${ci}</div>` : ''}</div>`;
+}
+const ciTxt = (ci) => `95% CI ${(ci[0] * 100).toFixed(0)}–${(ci[1] * 100).toFixed(0)}%`;
+
+function renderSummary(c, g, r) {
+  const k = $('kpis');
+  if (r) {
+    const s = r.stats;
+    k.innerHTML = [
+      kpi('Link established at all', pct(s.pLink), ciTxt(s.pLinkCI)),
+      kpi(`Acquired within ${c.pat.acqTimeRequirementS} s of t_START`, pct(s.pWithinReq), ciTxt(s.pWithinReqCI)),
+      kpi('First attempt succeeds', pct(s.pFirstAttempt), ciTxt(s.pFirstAttemptCI)),
+      kpi('Median acquisition time', s.acqMedian === null ? '–' : `${s.acqMedian.toFixed(1)} s`, s.acqP90 === null ? '' : `90th percentile ${s.acqP90.toFixed(1)} s`),
+      kpi('Mean link availability', pct(s.meanAvailability), 'of the time both terminals are unconstrained'),
+      kpi('Mean reacquisitions', s.meanReacq === null ? '–' : s.meanReacq.toFixed(2), `${s.attemptsTotal} attempts in ${s.runs} runs`),
+    ].join('');
+    if (s.tStart === null) k.innerHTML += `<div class="kpi"><div class="v neg">No window</div><div class="l">The constraints of A and B never clear at the same time.</div></div>`;
+  } else k.innerHTML = '<p class="muted">Geometry only – run the simulation for probabilities.</p>';
+
+  const facts = [];
+  const add = (a, b) => facts.push(`<dt>${a}</dt><dd>${b}</dd>`);
+  const end = new Date(Date.parse(g.t0) + (g.n - 1) * 1000).toISOString();
+  add('Link type', c.scenario.linkType === 'S2G' ? 'Space to ground' : 'Space to space');
+  add('Window', g.mode === 'fixed' ? `${g.n - 1} s (fixed geometry)` : `${g.t0.slice(0, 19)}Z → ${end.slice(11, 19)}Z (${g.n - 1} s)`);
+  if (g.pass) add('Pass', `max elevation ${g.pass.maxEl.toFixed(1)}° at ${g.pass.tMax.slice(11, 19)}Z`);
+  let firstOk = -1;
+  for (let i = 0; i < g.n; i++) if (!g.violA[i] && !g.violB[i]) { firstOk = i; break; }
+  add('t_START (commanded)', firstOk < 0 ? '<span class="neg">never – no common window</span>' : `t = ${firstOk + c.pat.startDelayS} s (${tAbs(g, firstOk + c.pat.startDelayS)})`);
+  if (g.mode === 'tle') add('TLE epoch A', `${g.tleEpochA.slice(0, 19)}Z (age ${g.tleAgeDaysA.toFixed(2)} d)`);
+  for (const id of ['A', 'B']) {
+    const T = c.terminals[id];
+    const age = id === 'A' ? g.tleAgeDaysB : g.tleAgeDaysA;
+    const e = T.usesTleForPartner ? tleErrorKm(c.ephemeris, age) : T.preciseEphemErrKm;
+    add(`${id}'s knowledge of partner`, `${e.toFixed(2)} km 1σ along-track (${T.usesTleForPartner ? 'TLE' : 'precise'})`);
+  }
+  const mn = (a) => Math.min(...a), mx = (a) => Math.max(...a);
+  add('Range', `${mn(g.rangeKm).toFixed(0)} – ${mx(g.rangeKm).toFixed(0)} km`);
+  add('LOS angular rate', `max ${fmtUrad(mx(g.rateUradS))}/s (1 ms clock error ≙ ${(mx(g.rateUradS) / 1000).toFixed(1)} µrad)`);
+  add('Point-ahead angle', `max ${mx(g.paaUrad).toFixed(1)} µrad`);
+  $('facts').innerHTML = facts.join('');
+
+  const rows = linkBudgetTable(c, g);
+  $('budget').innerHTML = `<table><thead><tr><th>Direction</th><th>Mode</th><th>P near</th><th>P far</th><th>Threshold</th><th>Margin far</th></tr></thead><tbody>${rows.map((x) =>
+    `<tr><td>${x.dir}</td><td>${x.mode}</td><td>${x.pNear.toFixed(1)} dBm</td><td>${x.pFar.toFixed(1)} dBm</td><td>${x.sens} dBm</td><td class="${x.marginFar < 3 ? 'neg' : ''}">${x.marginFar.toFixed(1)} dB</td></tr>`).join('')}</tbody></table>
+    <p class="muted small">Near/far = min/max range while both terminals are unconstrained${c.scenario.linkType === 'S2G' ? ', with elevation-dependent atmospheric loss' : ''}.</p>`;
+}
+
+function fmtUrad(v) { return v >= 1000 ? `${(v / 1000).toFixed(2)} mrad` : `${v.toFixed(0)} µrad`; }
+
+function violBands(g) {
+  const bands = [];
+  let s = null;
+  for (let i = 0; i < g.n; i++) {
+    const bad = g.violA[i] || g.violB[i];
+    if (bad && s === null) s = i;
+    if (!bad && s !== null) { bands.push({ x0: s, x1: i }); s = null; }
+  }
+  if (s !== null) bands.push({ x0: s, x1: g.n - 1 });
+  return bands;
+}
+
+let map = null, mapLayer = null;
+function renderGeometry(c, g) {
+  const s2g = c.scenario.linkType === 'S2G';
+  const tle = g.mode === 'tle';
+  // map
+  const mapEl = $('map');
+  if (!tle) mapEl.innerHTML = '<p class="muted small" style="padding:12px">Fixed geometry – no orbit to draw.</p>';
+  else if (!window.L) mapEl.innerHTML = '<p class="muted small" style="padding:12px">Map library could not be loaded (offline?).</p>';
+  else {
+    if (!map) {
+      map = L.map(mapEl, { worldCopyJump: true }).setView([20, 0], 2);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 8, attribution: '© OpenStreetMap contributors' }).addTo(map);
+    }
+    if (mapLayer) mapLayer.remove();
+    mapLayer = L.layerGroup().addTo(map);
+    const drawTrack = (pts, color, viol) => {
+      let seg = [], segBad = null;
+      const flush = () => { if (seg.length > 1) L.polyline(seg, { color: segBad ? C.COLORS.critical : color, weight: segBad ? 2 : 4, opacity: 0.9 }).addTo(mapLayer); };
+      pts.forEach((p, i) => {
+        const bad = !!viol[i];
+        const prev = seg[seg.length - 1];
+        if (segBad === null) segBad = bad;
+        if (bad !== segBad || (prev && Math.abs(prev[1] - p.lon) > 180)) { if (bad !== segBad && prev) seg.push([p.lat, p.lon]); flush(); seg = []; segBad = bad; }
+        seg.push([p.lat, p.lon]);
+      });
+      flush();
+    };
+    const vA = g.violA.map((v, i) => v || g.violB[i]);
+    drawTrack(g.subA, C.COLORS.s1, vA);
+    const bounds = g.subA.map((p) => [p.lat, p.lon]);
+    if (s2g) {
+      L.circleMarker([c.groundStation.latDeg, c.groundStation.lonDeg], { radius: 7, color: '#000', weight: 2, fillColor: C.COLORS.s2, fillOpacity: 1 })
+        .bindTooltip(c.groundStation.name).addTo(mapLayer);
+      bounds.push([c.groundStation.latDeg, c.groundStation.lonDeg]);
+    } else {
+      drawTrack(g.subB, C.COLORS.s2, vA);
+      bounds.push(...g.subB.map((p) => [p.lat, p.lon]));
+    }
+    L.circleMarker([g.subA[0].lat, g.subA[0].lon], { radius: 5, color: C.COLORS.s1, fillOpacity: 1 }).bindTooltip('A at window start').addTo(mapLayer);
+    setTimeout(() => { map.invalidateSize(); if (bounds.length && Math.abs(bounds[0][1] - bounds[bounds.length - 1][1]) < 180) map.fitBounds(bounds, { padding: [20, 20], maxZoom: 6 }); }, 50);
+  }
+  // sky plot
+  $('skyWrap').hidden = !(s2g && tle);
+  mapEl.parentElement.style.gridColumn = s2g && tle ? '' : '1 / -1';
+  if (s2g && tle) {
+    const pts = g.azDeg.map((az, i) => [az, g.elevDeg[i], g.violB[i] | g.violA[i]]);
+    C.skyPlot($('sky'), [{ name: 'Satellite A', color: C.COLORS.s1, points: pts }], {
+      minEl: c.groundStation.minElevationDeg, maxEl: c.groundStation.maxElevationDeg,
+      sun: { az: g.sunAz[0], el: g.sunElevDeg[0], excl: c.terminals.B.sunExclusionDeg },
+      tipX: (i) => tipT(g)(i), violText,
+    });
+  }
+  // constraint charts
+  const box = $('constraintCharts');
+  box.innerHTML = '';
+  const bands = violBands(g);
+  const x = (arr) => Array.from(arr, (v, i) => [i, v]);
+  const chart = (title, series, opts) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<h4>${title}</h4><div></div>`;
+    box.appendChild(d);
+    C.lineChart(d.lastChild, series, { height: 170, bands, tipX: tipT(g), xLabel: 't [s]', ...opts });
+  };
+  const A = c.terminals.A, B = c.terminals.B;
+  if (s2g) chart('Elevation at the ground station [deg]', [{ name: 'Elevation', color: C.COLORS.s1, points: x(g.elevDeg) }], {
+    hlines: [{ y: c.groundStation.minElevationDeg, label: 'min', color: C.COLORS.critical }, { y: c.groundStation.maxElevationDeg, label: 'max', color: C.COLORS.critical }], yMin: 0, yMax: 90,
+  });
+  else chart('Line-of-sight grazing altitude [km]', [{ name: 'Grazing altitude', color: C.COLORS.s1, points: x(g.grazingKm) }], {
+    hlines: [{ y: c.constraints.earthGrazingAltKm, label: 'min', color: C.COLORS.critical }],
+  });
+  if (tle) {
+    chart('Sun separation from line of sight [deg]', [
+      { name: `A (${A.name})`, color: C.COLORS.s1, points: x(g.sunSepA) },
+      { name: `B (${B.name})${s2g ? ' – Sun above horizon only' : ''}`, color: C.COLORS.s2, points: s2g ? x(g.sunSepB.map((v, i) => (g.sunElevDeg[i] < 0 ? null : v))) : x(g.sunSepB) },
+    ], { hlines: [{ y: A.sunExclusionDeg, label: 'A excl.', color: C.COLORS.s1 }, { y: B.sunExclusionDeg, label: 'B excl.', color: C.COLORS.s2 }], yMin: 0 });
+    chart('Angle from field-of-regard axis [deg]', [
+      { name: `A (${A.mountAxis})`, color: C.COLORS.s1, points: x(g.forA) },
+      { name: `B (${s2g ? 'zenith angle' : B.mountAxis})`, color: C.COLORS.s2, points: x(g.forB) },
+    ], { hlines: [{ y: A.forHalfAngleDeg, label: 'A limit', color: C.COLORS.s1 }, { y: B.forHalfAngleDeg, label: 'B limit', color: C.COLORS.s2 }], yMin: 0 });
+    chart(`Required tracking rate [deg/s]${s2g ? ' (B: az/el gimbal axis rate)' : ''}`, [
+      { name: 'A', color: C.COLORS.s1, points: x(g.mechRateA) }, { name: 'B', color: C.COLORS.s2, points: x(g.mechRateB) },
+    ], { hlines: [{ y: A.maxTrackRateDegS, label: 'A max', color: C.COLORS.s1 }, { y: B.maxTrackRateDegS, label: 'B max', color: C.COLORS.s2 }], yMin: 0 });
+  }
+  chart('Range [km]', [{ name: 'Range', color: C.COLORS.s1, points: x(g.rangeKm) }], {});
+  chart('Line-of-sight angular rate [µrad/s]', [{ name: 'LOS rate', color: C.COLORS.s1, points: x(g.rateUradS) }], { yMin: 0 });
+}
+
+function segmentsFrom(arr, keyFn = (v) => v) {
+  const segs = [];
+  let s = 0;
+  for (let i = 1; i <= arr.length; i++) {
+    if (i === arr.length || keyFn(arr[i]) !== keyFn(arr[s])) { segs.push([s, Math.min(i, arr.length - 1), keyFn(arr[s])]); s = i; }
+  }
+  return segs;
+}
+
+function stateLegend() {
+  return ST_ORDER.map((s) => ({ name: ST_NAME[s], color: C.STATE_COLORS[s] }));
+}
+
+function renderTimeline(c, g, r) {
+  const tr = r.trace;
+  const xMax = g.n - 1;
+  const constraintColors = { 0: '#eeeeee' };
+  const constraintNames = { 0: 'No constraint' };
+  const violSegs = (arr) => segmentsFrom(Array.from(arr)).map((s) => {
+    constraintColors[s[2]] = s[2] ? C.COLORS.critical : '#eeeeee';
+    constraintNames[s[2]] = s[2] ? violText(s[2]) : 'No constraint';
+    return s;
+  });
+  const linkSegs = segmentsFrom(tr.linkUp);
+  const rows = [
+    { label: `${termLabel(c, 'A')}`, segments: tr.seg.A },
+    { label: `${termLabel(c, 'B')}`, segments: tr.seg.B },
+    { label: 'Link up', segments: linkSegs, colors: { 0: '#eeeeee', 1: C.COLORS.good }, names: { 0: 'Link down', 1: 'Link up (both in Communication)' } },
+    { label: 'Constraints A', segments: violSegs(g.violA), colors: constraintColors, names: constraintNames },
+    { label: 'Constraints B', segments: violSegs(g.violB), colors: constraintColors, names: constraintNames },
+  ];
+  C.gantt($('gantt'), rows, {
+    xMax, colors: C.STATE_COLORS, names: ST_NAME, xLabel: 't [s] since window start', tipX: tipT(g), legendItems: stateLegend(), labelW: 120,
+  });
+  const att = tr.attempts.map((a, k) => `#${k + 1} ${a.warm ? 'warm' : 'cold'} start at t=${a.tStart.toFixed(1)} s: ${a.success ? `link after ${a.acqTime.toFixed(1)} s` : `failed (${a.reason})`}`);
+  $('timelineNote').innerHTML = `Detailed run #${tr.run}. Attempts by the leader: ${att.length ? att.join(' · ') : 'none'}.
+    Each terminal runs the state machine on its own clock (offset A ${(tr.clock.A * 1000).toFixed(2)} ms, B ${(tr.clock.B * 1000).toFixed(2)} ms).`;
+
+  const xs = Array.from({ length: g.n }, (_, i) => i);
+  for (const id of ['A', 'B']) {
+    $(`occTitle${id}`).textContent = `Terminal ${termLabel(c, id)} – ${c.terminals[id].name}`;
+    const layers = [7, 6, 5, 4, 3, 9, 2, 10, 8].map((s) => ({ name: ST_NAME[s], color: C.STATE_COLORS[s], values: r.stats.occupancy[id][s] || [] }));
+    C.stackedArea($(`occ${id}`), xs, layers, { height: 170, tipX: tipT(g), xLabel: 't [s]' });
+  }
+  C.lineChart($('linkProb'), [{ name: 'P(link up)', color: C.COLORS.good, points: r.stats.linkProb.map((v, i) => [i, v]) }], {
+    height: 150, yMin: 0, yMax: 1, yFmt: (v) => `${Math.round(v * 100)}%`, tipX: tipT(g), xLabel: 't [s]', bands: violBands(g),
+  });
+}
+
+function renderAcq(c, g, r) {
+  const s = r.stats;
+  const pts = [[0, 0]];
+  for (const [t, p] of s.cdf) { pts.push([t, pts[pts.length - 1][1]]); pts.push([t, p]); }
+  const xMax = Math.max(c.pat.acqTimeRequirementS * 1.3, s.acqMax || 0) * 1.05;
+  pts.push([xMax, pts[pts.length - 1][1]]);
+  C.lineChart($('cdf'), [{ name: 'P(acquired by t)', color: C.COLORS.s1, points: pts }], {
+    height: 220, yMin: 0, yMax: 1, xMin: 0, xMax, yFmt: (v) => `${Math.round(v * 100)}%`, xLabel: 'time since t_START [s]',
+    vlines: [{ x: c.pat.acqTimeRequirementS, label: `requirement ${c.pat.acqTimeRequirementS} s`, color: C.COLORS.critical }],
+    tipX: (t) => `t_START + ${(+t).toFixed(1)} s`,
+  });
+  const items = Object.entries(s.failReasons).sort((a, b) => b[1] - a[1]).map(([label, value], k) => ({ label, value, color: [C.COLORS.s1, C.COLORS.s2, C.COLORS.s3, C.COLORS.s5][k % 4] }));
+  C.hbars($('fails'), items, { xLabel: 'attempts' });
+  $('attemptStats').innerHTML = `<p>Cold-start attempts: ${s.nCold} (success ${pct(s.pAttemptCold)}) · Warm-start attempts: ${s.nWarm} (success ${pct(s.pAttemptWarm)}).</p>
+    <p class="muted">An attempt starts when the leader enters Phase 1A (or Phase 2 on a warm start) and ends when it falls back to Prepare, Inhibit or Stop.</p>`;
+}
+
+function renderScan(c, g, r) {
+  const tr = r.trace;
+  const all = [...tr.scan.A, ...tr.scan.B];
+  const slider = $('scanSlider');
+  if (!all.length) {
+    for (const id of ['A', 'B']) $(`scan${id}`).innerHTML = '<p class="muted small">No acquisition activity in this run.</p>';
+  } else {
+    const tmin = Math.min(...all.map((p) => p[0])), tmax = Math.max(...all.map((p) => p[0]));
+    const firstEnd = tr.attempts[0] && tr.attempts[0].end ? Math.min(tr.attempts[0].end, tmax) : tmax;
+    slider.min = tmin; slider.max = tmax; slider.step = 0.05;
+    if (!slider.dataset.touched || +slider.value > tmax || +slider.value < tmin) slider.value = firstEnd;
+    const draw = () => {
+      const maxT = +slider.value;
+      const att = [...tr.attempts].reverse().find((a) => a.tStart <= maxT + 1e-6);
+      const minT = att ? att.tStart - 1 : tmin;
+      $('scanT').textContent = `${maxT.toFixed(1)} s (${tAbs(g, maxT)}), from attempt start ${minT.toFixed(1)} s`;
+      for (const id of ['A', 'B']) {
+        const pts = tr.scan[id];
+        const other = id === 'A' ? 'B' : 'A';
+        const rings = [];
+        for (const h of tr.hits) {
+          if (h[1] !== other || h[0] > maxT || h[0] < minT) continue;
+          const p = nearest(pts, h[0]);
+          if (p && p[4] && Math.abs(p[0] - h[0]) < 0.01) rings.push([p[2], p[3]]);
+        }
+        $(`scanTitle${id}`).textContent = `Terminal ${termLabel(c, id)} – ${c.terminals[id].name}`;
+        C.scanPlot($(`scan${id}`), pts, {
+          tuc: c.pat.tucUrad, colors: C.STATE_COLORS, minT, maxT, rings, zoom: $('scanZoom').value,
+          legendItems: [3, 4, 5, 6].map((s) => ({ name: ST_NAME[s], color: C.STATE_COLORS[s] })),
+        });
+      }
+    };
+    slider.oninput = () => { slider.dataset.touched = '1'; draw(); };
+    $('scanZoom').onchange = draw;
+    draw();
+  }
+  // received power
+  const A = c.terminals.A, B = c.terminals.B;
+  const prx = (id) => tr.prx[id].map(([t, p]) => [t, p]);
+  C.lineChart($('prxChart'), [
+    { name: `Received at A (${A.name})`, color: C.COLORS.s1, points: prx('A') },
+    { name: `Received at B (${B.name})`, color: C.COLORS.s2, points: prx('B') },
+  ], {
+    height: 220, xLabel: 't [s]', yLabel: 'dBm', tipX: tipT(g), legend: true,
+    yMin: Math.min(A.acqSensitivityDbm, B.acqSensitivityDbm) - 20,
+    hlines: [{ y: A.trackSensitivityDbm, label: 'A track thr.', color: C.COLORS.s1 }, { y: B.trackSensitivityDbm, label: 'B track thr.', color: C.COLORS.s2 },
+      { y: A.acqSensitivityDbm, label: 'A acq thr.', color: C.COLORS.s1 }],
+  });
+  C.lineChart($('perrChart'), [
+    { name: 'A pointing error (slow part)', color: C.COLORS.s1, points: tr.perr.A },
+    { name: 'B pointing error (slow part)', color: C.COLORS.s2, points: tr.perr.B },
+  ], { height: 220, xLabel: 't [s]', yLabel: 'µrad', tipX: tipT(g), yMin: 0, legend: true });
+  const f = (v) => v.map((x) => x.toFixed(2)).join(', ');
+  $('draws').textContent = [
+    `Clock offset    A ${(tr.clock.A * 1e3).toFixed(3)} ms   B ${(tr.clock.B * 1e3).toFixed(3)} ms`,
+    `Ephemeris error A→B [along, cross] km: ${f(tr.ephErrKm.A)}   B→A: ${f(tr.ephErrKm.B)}`,
+    `Pointing bias   A [x, y] µrad: ${f(tr.bias.A)}   B: ${f(tr.bias.B)}`,
+    `Hits detected   ${tr.hits.length} in total`,
+  ].join('\n');
+}
+
+function nearest(pts, t) {
+  if (!pts.length) return null;
+  let lo = 0, hi = pts.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < t) lo = m; else hi = m; }
+  return Math.abs(pts[lo][0] - t) < Math.abs(pts[hi][0] - t) ? pts[lo] : pts[hi];
+}
+
+function renderRuns(c, r) {
+  const rows = r.perRun.map((p) => `<tr><td>${p.run}</td><td>${p.firstAttemptSuccess ? 'yes' : '<span class="neg">no</span>'}</td><td>${p.acqTime === null ? '–' : p.acqTime.toFixed(2)}</td>
+    <td>${p.attempts}</td><td>${p.linkUps}</td><td>${(p.availability * 100).toFixed(1)}%</td><td>${p.hits.A}</td><td>${p.hits.B}</td></tr>`);
+  $('runTable').innerHTML = `<thead><tr><th>Run</th><th>1st attempt OK</th><th>Acq. time [s]</th><th>Attempts</th><th>Link-ups</th><th>Availability</th><th>Hits at A</th><th>Hits at B</th></tr></thead><tbody>${rows.join('')}</tbody>`;
+}
+
+// ------------------------------------------------------------------ files
+function download(name, text) {
+  const blob = new Blob([text], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const slug = (s) => (s || 'config').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+function init() {
+  const sel = $('preset');
+  for (const [k, p] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = p.label; sel.appendChild(o); }
+  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); store(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
+  $('btnSave').onclick = () => download(`${slug(cfg.name)}.json`, JSON.stringify(cfg, null, 2));
+  $('btnOpen').onclick = () => $('fileInput').click();
+  $('fileInput').onchange = async (ev) => {
+    const file = ev.target.files[0];
+    if (!file) return;
+    try {
+      cfg = normalizeConfig(JSON.parse(await file.text()));
+      store(); buildForm(); showErrors([]);
+      setStatus(`Loaded configuration "${escapeHtml(cfg.name)}" from ${escapeHtml(file.name)}.`);
+    } catch (e) { showErrors([`Could not read ${file.name}: ${e.message}`]); }
+    ev.target.value = '';
+  };
+  $('btnRun').onclick = run;
+  $('btnExport').onclick = () => {
+    if (!last || !last.result) return;
+    const { stats, perRun } = last.result;
+    const s = { ...stats }; delete s.occupancy;
+    download(`${slug(last.cfg.name)}-results.json`, JSON.stringify({ config: last.cfg, stats: s, perRun }, null, 2));
+  };
+  let rt = null;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 200); });
+  buildForm();
+}
+
+init();

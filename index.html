@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OCT PAT Acquisition Simulator – leader/follower</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>OCT PAT Acquisition Simulator</h1>
+      <span class="sub">Leader/follower acquisition per the SDA OCT Standard v3.x state machine · Monte Carlo</span>
+    </div>
+    <div class="actions">
+      <label class="inline">Example
+        <select id="preset"></select>
+      </label>
+      <button id="btnLoadPreset" class="ghost">Load example</button>
+      <button id="btnOpen" class="ghost">Open JSON…</button>
+      <input id="fileInput" type="file" accept=".json,application/json" hidden>
+      <button id="btnSave" class="ghost">Save JSON</button>
+      <button id="btnRun" class="primary">Run simulation</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="config" id="configPanel" aria-label="Test configuration"></aside>
+
+    <section class="results" id="results">
+      <div id="status" class="status" role="status">Configure the test and press <b>Run simulation</b>.</div>
+      <div id="errors" class="errors" hidden></div>
+
+      <section class="card" id="cardSummary" hidden>
+        <h2>Acquisition probability</h2>
+        <div class="kpis" id="kpis"></div>
+        <div class="two">
+          <div>
+            <h3>Link window</h3>
+            <dl class="facts" id="facts"></dl>
+          </div>
+          <div>
+            <h3>Nominal link budget <span class="muted">(boresight, no fades)</span></h3>
+            <div id="budget"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="cardGeometry" hidden>
+        <h2>Geometry</h2>
+        <div class="two">
+          <div><h3>Ground track</h3><div id="map" class="map"></div></div>
+          <div id="skyWrap"><h3>Sky plot at the ground station</h3><div id="sky"></div>
+            <p class="muted small">Red track: a constraint is violated. Shaded: below min elevation / above max elevation. Yellow: Sun with exclusion zone at AOS.</p></div>
+        </div>
+        <h3>Constraints over the link window</h3>
+        <div class="grid2" id="constraintCharts"></div>
+      </section>
+
+      <section class="card" id="cardTimeline" hidden>
+        <h2>Terminal states over the full link window</h2>
+        <p class="muted small" id="timelineNote"></p>
+        <div id="gantt"></div>
+        <h3>State probability across all runs</h3>
+        <div class="grid2">
+          <div><h4 id="occTitleA">Terminal A</h4><div id="occA"></div></div>
+          <div><h4 id="occTitleB">Terminal B</h4><div id="occB"></div></div>
+        </div>
+        <h4>Probability that the link is up (both terminals in Communication)</h4>
+        <div id="linkProb"></div>
+      </section>
+
+      <section class="card" id="cardAcq" hidden>
+        <h2>Acquisition statistics</h2>
+        <div class="grid2">
+          <div><h3>First acquisition time (CDF over runs)</h3><div id="cdf"></div></div>
+          <div><h3>Failed attempts by cause</h3><div id="fails"></div><div id="attemptStats" class="small"></div></div>
+        </div>
+      </section>
+
+      <section class="card" id="cardScan" hidden>
+        <h2>Scan sequences of the detailed run</h2>
+        <p class="muted small">Angle space around the true line of sight to the partner (cross at the origin). Lines: the scanner's transmit
+          pointing (spiral) per phase; dots: the receiver's boresight error; rings: hits detected by the partner. Dashed circle: TUC.</p>
+        <div class="scanctl">
+          <label>Show until t = <input type="range" id="scanSlider" min="0" max="100" value="100"> <span id="scanT"></span></label>
+          <label class="inline" style="display:inline-flex;margin-left:16px">Zoom <select id="scanZoom"><option value="tuc">Full TUC</option><option value="fit">Fit to points</option></select></label>
+        </div>
+        <div class="grid2">
+          <div><h4 id="scanTitleA">Terminal A</h4><div id="scanA"></div></div>
+          <div><h4 id="scanTitleB">Terminal B</h4><div id="scanB"></div></div>
+        </div>
+        <h3>Received power and pointing error (detailed run)</h3>
+        <div class="grid2">
+          <div id="prxChart"></div>
+          <div id="perrChart"></div>
+        </div>
+        <details class="small"><summary>Random draws of this run</summary><pre id="draws"></pre></details>
+      </section>
+
+      <section class="card" id="cardRuns" hidden>
+        <h2>Per-run table</h2>
+        <button id="btnExport" class="ghost">Download results JSON</button>
+        <div class="tablewrap"><table id="runTable"></table></div>
+      </section>
+
+      <footer class="foot small muted">
+        Model of the time-scheduled, beaconless lead/follow PAT sequence (Standby → Phase 1A → 1B → 2 → Fine acquisition → Communication, Prepare/Stop)
+        described in the public SDA OCT Standard. Parameter values are illustrative, not normative. TLEs are fetched from CelesTrak.
+      </footer>
+    </section>
+  </main>
+  <script type="module" src="src/ui/app.js"></script>
+</body>
+</html>

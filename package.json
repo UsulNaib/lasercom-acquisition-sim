@@ -1,0 +1,11 @@
+{
+  "name": "oct-pat-simulator",
+  "version": "1.0.0",
+  "description": "Monte Carlo simulator for leader/follower optical terminal acquisition (SDA OCT-style PAT state machine)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "start": "python3 -m http.server 8000"
+  }
+}
