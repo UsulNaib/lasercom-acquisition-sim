@@ -85,7 +85,14 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 
 ## Configuration files
 
-Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/).
+**Saved setups (in the browser):** the menu at the top left keeps any number of complete configurations in this browser's storage (IndexedDB), including fetched TLEs and weather forecasts. Pick one to switch to it.
+- **Save as…** stores the current configuration under a name.
+- **Save** writes changes back to the selected setup. A "• (changed)" mark shows unsaved edits, and you are asked before they would be discarded.
+- **Rename** and **Delete** manage the selected setup.
+
+Setups stay until you delete them or clear the site data. They are tied to this browser and device; use Export/Import JSON to move them elsewhere.
+
+Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Export JSON** downloads the configuration and **Import JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/).
 
 The space terminal and the ground station can also be saved and loaded **on their own**, so you can mix and match hardware across scenarios:
 

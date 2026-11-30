@@ -5,6 +5,7 @@ import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, res
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
+import { listSetups, getSetup, putSetup, deleteSetup, newId } from './store.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
 import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels, cloudProfile } from '../sim/weather.js';
 import { autoAtmosphere, AUTO_FIELDS } from '../sim/atmoauto.js';
@@ -22,7 +23,118 @@ let lastCompare = null; // { A: {cfg,geom,result}, B: {...} }
 function loadStored() {
   try { const s = localStorage.getItem(STORE_KEY); return s ? normalizeConfig(JSON.parse(s)) : null; } catch { return null; }
 }
-function store() { try { localStorage.setItem(STORE_KEY, JSON.stringify(cfg)); } catch { /* storage unavailable */ } }
+function store() {
+  const str = JSON.stringify(cfg);
+  try { localStorage.setItem(STORE_KEY, str); } catch { /* storage unavailable or full */ }
+  const wasDirty = setupDirty;
+  if (activeJson !== null) setupDirty = !!activeSetup && str !== activeJson;
+  try { localStorage.setItem('octpat.activeDirty.v1', setupDirty ? '1' : ''); } catch { /* ignore */ }
+  if (wasDirty !== setupDirty) renderSetupMenu();
+}
+
+// ---- configurations saved in the browser
+const ACTIVE_KEY = 'octpat.activeSetup.v1';
+let activeSetup = null; // { id, name }
+let activeJson = null;  // configuration as last saved/loaded, to detect unsaved changes
+let setupDirty = false;
+let setupList = [];
+try { activeSetup = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null'); } catch { activeSetup = null; }
+
+function setActive(rec) {
+  activeSetup = rec ? { id: rec.id, name: rec.name } : null;
+  try { localStorage.setItem(ACTIVE_KEY, JSON.stringify(activeSetup)); } catch { /* ignore */ }
+}
+function markClean() { activeJson = JSON.stringify(cfg); setupDirty = false; }
+
+async function renderSetupMenu() {
+  const sel = $('savedSel');
+  if (!sel) return;
+  sel.innerHTML = '';
+  const head = document.createElement('option');
+  head.value = '';
+  head.textContent = setupList.length ? (activeSetup ? '— Unsaved / other —' : '— Saved setups —') : '— No saved setups —';
+  sel.appendChild(head);
+  for (const s of setupList) {
+    const o = document.createElement('option');
+    o.value = s.id;
+    const isActive = activeSetup && s.id === activeSetup.id;
+    o.textContent = `${s.name}${isActive && setupDirty ? ' • (changed)' : ''}`;
+    sel.appendChild(o);
+  }
+  sel.value = activeSetup && setupList.some((s) => s.id === activeSetup.id) ? activeSetup.id : '';
+  $('btnSaveSetup').disabled = !activeSetup || !setupDirty;
+  $('btnRenameSetup').disabled = !activeSetup;
+  $('btnDelSetup').disabled = !activeSetup;
+}
+
+async function refreshSetups() {
+  try { setupList = await listSetups(); } catch { setupList = []; }
+  if (activeSetup && !setupList.some((s) => s.id === activeSetup.id)) setActive(null);
+  renderSetupMenu();
+}
+
+function setupErr(e) {
+  const quota = e && (e.name === 'QuotaExceededError' || /quota/i.test(e.message || ''));
+  showErrors([quota ? 'The browser storage is full. Delete saved setups or clear the weather forecast (Atmosphere → Clear) before saving.' : `Could not save in the browser: ${e.message || e}`]);
+}
+
+async function saveSetup() {
+  if (!activeSetup) return saveSetupAs();
+  try {
+    await putSetup({ id: activeSetup.id, name: activeSetup.name, cfg: deepClone(cfg) });
+    markClean(); await refreshSetups();
+    setStatus(`Saved "${escapeHtml(activeSetup.name)}" in this browser.`);
+  } catch (e) { setupErr(e); }
+}
+
+async function saveSetupAs() {
+  const name = (window.prompt('Name for this setup:', activeSetup ? `${activeSetup.name} (copy)` : cfg.name) || '').trim();
+  if (!name) return;
+  const existing = setupList.find((s) => s.name === name);
+  if (existing && !window.confirm(`A setup named "${name}" exists. Replace it?`)) return;
+  try {
+    const rec = await putSetup({ id: existing ? existing.id : newId(), name, cfg: deepClone(cfg) });
+    setActive(rec); markClean(); await refreshSetups();
+    setStatus(`Saved "${escapeHtml(name)}" in this browser. Pick it from the menu to switch back to it at any time.`);
+  } catch (e) { setupErr(e); }
+}
+
+async function switchSetup(id) {
+  if (activeSetup && id === activeSetup.id) return;
+  if (setupDirty && !window.confirm(`"${activeSetup.name}" has unsaved changes. Switch anyway and discard them?`)) { renderSetupMenu(); return; }
+  if (!id) { setActive(null); setupDirty = false; renderSetupMenu(); return; }
+  try {
+    const rec = await getSetup(id);
+    if (!rec) throw new Error('setup not found');
+    cfg = normalizeConfig(rec.cfg);
+    setActive(rec);
+    applyAutoAtmosphere();
+    markClean();
+    store(); buildForm(); showErrors([]);
+    last = null; lastCompare = null;
+    for (const cid of ['cardSummary', 'cardCompare', 'cardGeometry', 'cardTimeline', 'cardAcq', 'cardScan', 'cardRuns']) $(cid).hidden = true;
+    setStatus(`Switched to "${escapeHtml(rec.name)}" (saved ${rec.savedUtc.slice(0, 16).replace('T', ' ')} UTC). Press <b>Run simulation</b>.`);
+    renderSetupMenu();
+  } catch (e) { showErrors([`Could not load the setup: ${e.message}`]); }
+}
+
+async function renameSetup() {
+  if (!activeSetup) return;
+  const name = (window.prompt('New name:', activeSetup.name) || '').trim();
+  if (!name || name === activeSetup.name) return;
+  try {
+    const rec = await getSetup(activeSetup.id);
+    const saved = await putSetup({ ...rec, name });
+    setActive(saved); await refreshSetups();
+  } catch (e) { setupErr(e); }
+}
+
+async function removeSetup() {
+  if (!activeSetup || !window.confirm(`Delete the saved setup "${activeSetup.name}" from this browser? The current configuration stays open.`)) return;
+  await deleteSetup(activeSetup.id);
+  setActive(null); setupDirty = false; await refreshSetups();
+  setStatus('Saved setup deleted.');
+}
 
 // ------------------------------------------------------------------ form
 const AUTO_TRIGGERS = /^(atmosphere\.autoProfile|orbit\.tleA[12]|groundStation\.|scenario\.(startTimeUtc|assumedTleAgeDays|passSearchDays|passRiseUtc|geometryMode|linkType))/;
@@ -1067,9 +1179,21 @@ function trackTopbar() {
 function init() {
   trackTopbar();
   if (applyAutoAtmosphere()) store();
+  (async () => {
+    await refreshSetups();
+    if (activeSetup) {
+      // remember across reloads whether the working copy had unsaved changes
+      let wasDirty = false;
+      try { wasDirty = localStorage.getItem('octpat.activeDirty.v1') === '1'; } catch { /* ignore */ }
+      const rec = wasDirty ? await getSetup(activeSetup.id).catch(() => null) : null;
+      activeJson = wasDirty && rec ? JSON.stringify(normalizeConfig(rec.cfg)) : JSON.stringify(cfg);
+      setupDirty = wasDirty;
+      renderSetupMenu();
+    }
+  })();
   const sel = $('preset');
   for (const [k, p] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = p.label; sel.appendChild(o); }
-  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); applyAutoAtmosphere(); store(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
+  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); setActive(null); applyAutoAtmosphere(); store(); renderSetupMenu(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
   $('btnSave').onclick = () => download(`${slug(cfg.name)}.json`, JSON.stringify(cfg, null, 2));
   $('btnOpen').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (ev) => {
@@ -1077,12 +1201,17 @@ function init() {
     if (!file) return;
     try {
       cfg = normalizeConfig(JSON.parse(await file.text()));
-      store(); buildForm(); showErrors([]);
+      setActive(null); store(); renderSetupMenu(); buildForm(); showErrors([]);
       setStatus(`Loaded configuration "${escapeHtml(cfg.name)}" from ${escapeHtml(file.name)}.`);
     } catch (e) { showErrors([`Could not read ${file.name}: ${e.message}`]); }
     ev.target.value = '';
   };
   $('btnRun').onclick = run;
+  $('savedSel').onchange = (ev) => switchSetup(ev.target.value);
+  $('btnSaveSetup').onclick = saveSetup;
+  $('btnSaveAs').onclick = saveSetupAs;
+  $('btnRenameSetup').onclick = renameSetup;
+  $('btnDelSetup').onclick = removeSetup;
   $('btnCompare').onclick = compareLeaders;
   $('btnExport').onclick = () => {
     if (!last || !last.result) return;

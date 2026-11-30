@@ -125,3 +125,7 @@ td.win { font-weight: 700; }
 .dtrow input[type=datetime-local] { flex: 1 1 auto; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: #fff; font-size: 13px; }
 .dtrow .unit { font-size: 11px; }
 .dtrow select.mini { font-size: 12px; padding: 3px 4px; width: auto; flex: 0 0 auto; }
+.setups { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; background: #f7f9fc; }
+.setups select { max-width: 230px; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
+.setups button { padding: 5px 10px; }
+.setups button:disabled { opacity: .45; cursor: default; }
