@@ -700,7 +700,17 @@ function download(name, text) {
 }
 const slug = (s) => (s || 'config').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
 
+// Keep the sticky offsets in sync with the (wrapping) top bar height.
+function trackTopbar() {
+  const bar = document.querySelector('.topbar');
+  const set = () => document.documentElement.style.setProperty('--topbar-h', `${bar.offsetHeight}px`);
+  set();
+  if (window.ResizeObserver) new ResizeObserver(set).observe(bar);
+  else window.addEventListener('resize', set);
+}
+
 function init() {
+  trackTopbar();
   const sel = $('preset');
   for (const [k, p] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = p.label; sel.appendChild(o); }
   $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); store(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
