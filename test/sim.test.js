@@ -133,3 +133,24 @@ test('every configurable parameter has an explanation', async () => {
   const { tipFor } = await import('../src/sim/tips.js');
   for (const sec of SCHEMA) for (const f of sec.fields) if (f.path) assert.ok(tipFor(f.path), `missing tip for ${f.path}`);
 });
+
+test('space terminal and ground station files round-trip separately', async () => {
+  const { exportSpaceTerminal, exportGroundStation, importSpaceTerminal, importGroundStation } = await import('../src/sim/config.js');
+  const c = base();
+  c.terminals.A.txPowerW = 7; c.groundStation.latDeg = 48.1; c.atmosphere.scintIndexUplinkZenith = 0.9; c.terminals.B.rxApertureM = 1.0;
+  const sp = JSON.parse(JSON.stringify(exportSpaceTerminal(c, 'A')));
+  const gs = JSON.parse(JSON.stringify(exportGroundStation(c)));
+  const d = base();
+  const d1 = importSpaceTerminal(d, 'A', sp);
+  assert.equal(d1.terminals.A.txPowerW, 7);
+  assert.equal(d1.groundStation.latDeg, d.groundStation.latDeg); // untouched
+  const d2 = importGroundStation(d1, gs);
+  assert.equal(d2.groundStation.latDeg, 48.1);
+  assert.equal(d2.atmosphere.scintIndexUplinkZenith, 0.9);
+  assert.equal(d2.terminals.B.rxApertureM, 1.0);
+  assert.equal(d2.terminals.A.txPowerW, 7); // untouched
+  assert.throws(() => importSpaceTerminal(d, 'A', gs), /ground station file/);
+  assert.throws(() => importGroundStation(d, sp), /space terminal file/);
+  delete sp.terminal.txPowerFluctDb; // partial files are filled from defaults
+  assert.equal(importSpaceTerminal(d, 'B', sp).terminals.B.txPowerFluctDb, DEFAULT_CONFIG.terminals.A.txPowerFluctDb);
+});

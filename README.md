@@ -60,7 +60,14 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 
 ## Configuration files
 
-Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/). The last configuration is also kept in the browser's local storage.
+Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Save JSON** downloads the configuration and **Open JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/).
+
+The space terminal and the ground station can also be saved and loaded **on their own**, so you can mix and match hardware across scenarios:
+
+- **Space terminal file** (`"kind": "oct-space-terminal"`): all parameters of one terminal. Use the Import/Export buttons in the *Terminal A* section (or *Terminal B* on a space-to-space link). Importing replaces only that terminal.
+- **Ground station file** (`"kind": "oct-ground-station"`): site, elevation limits, atmosphere and the ground terminal. Use the buttons in the *Ground station & limits* or *Terminal B* section on a space-to-ground link.
+
+Missing keys are filled from the defaults. A full configuration file is accepted too: its terminal A or ground station is taken. Examples are in [`presets/parts/`](presets/parts/). The last configuration is also kept in the browser's local storage.
 
 ## Run locally
 

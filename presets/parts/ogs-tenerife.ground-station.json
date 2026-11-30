@@ -1,0 +1,52 @@
+{
+  "kind": "oct-ground-station",
+  "version": 1,
+  "name": "OGS Tenerife",
+  "site": {
+    "name": "OGS Tenerife",
+    "latDeg": 28.2996,
+    "lonDeg": -16.5103,
+    "altM": 2393,
+    "minElevationDeg": 15,
+    "maxElevationDeg": 88
+  },
+  "atmosphere": {
+    "zenithAttenuationDb": 1,
+    "scintIndexUplinkZenith": 0.3,
+    "scintIndexDownlinkZenith": 0.05,
+    "scintCorrTimeMs": 5
+  },
+  "terminal": {
+    "name": "Optical ground station",
+    "txPowerW": 2,
+    "txPowerFluctDb": 0.3,
+    "txPowerCorrTimeS": 1,
+    "acqDivergenceUrad": 800,
+    "commDivergenceUrad": 60,
+    "rxApertureM": 0.4,
+    "rxLossDb": 3,
+    "acqSensitivityDbm": -60,
+    "fineSensitivityDbm": -55,
+    "trackSensitivityDbm": -50,
+    "acqFovUrad": 8000,
+    "fineFovUrad": 300,
+    "spiralVelocityUradS": 15000,
+    "spiralSeparationUrad": 150,
+    "pointingBiasUrad": 30,
+    "pointingJitterUrad": 5,
+    "centroidAcqUrad": 20,
+    "trackResidualUrad": 2,
+    "trackLoopTimeMs": 20,
+    "clockSyncSigmaMs": 0.5,
+    "clockDriftPpm": 0.1,
+    "paaErrorUrad": 3,
+    "usesTleForPartner": true,
+    "preciseEphemErrKm": 0.01,
+    "simultaneousTxRx": true,
+    "mountAxis": "zenith",
+    "forHalfAngleDeg": 90,
+    "maxTrackRateDegS": 5,
+    "sunExclusionDeg": 15,
+    "settleTimeS": 5
+  }
+}

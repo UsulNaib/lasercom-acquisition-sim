@@ -1,5 +1,5 @@
 // UI controller: configuration form, JSON load/save, TLE retrieval, simulation runs and result rendering.
-import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig } from '../sim/config.js';
+import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig, exportSpaceTerminal, exportGroundStation, importSpaceTerminal, importGroundStation } from '../sim/config.js';
 import { PRESETS } from '../sim/presets.js';
 import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
@@ -49,6 +49,8 @@ function buildForm() {
     d.appendChild(sum);
     const body = document.createElement('div');
     body.className = 'body';
+    const tb = partToolbar(sec.id);
+    if (tb) body.appendChild(tb);
     for (const f of sec.fields) body.appendChild(f.group ? groupEl(f.group) : fieldEl(f));
     if (sec.id === 'orbit') {
       const b = document.createElement('div');
@@ -95,6 +97,45 @@ function refreshPassList() {
     const start = resolveStartTime(cfg);
     note.textContent = `${passes.length} pass${passes.length === 1 ? '' : 'es'} between ${start.toISOString().slice(0, 16).replace('T', ' ')}Z and +${cfg.scenario.passSearchDays} days.`;
   }
+}
+
+// ---- separate JSON files for a space terminal / a ground station
+function partToolbar(secId) {
+  const s2g = cfg.scenario.linkType === 'S2G';
+  let kind, id;
+  if (secId === 'termA') { kind = 'space'; id = 'A'; }
+  else if (secId === 'termB') { kind = s2g ? 'ground' : 'space'; id = 'B'; }
+  else if (secId === 'gs') kind = 'ground';
+  else return null;
+  const what = kind === 'ground' ? 'ground station' : 'space terminal';
+  const el = document.createElement('div');
+  el.className = 'parttools';
+  el.innerHTML = `<span class="muted">${kind === 'ground' ? 'Ground station file (site, limits, atmosphere, ground terminal)' : 'Space terminal file'}</span>
+    <button type="button" class="mini" data-act="imp">Import…</button><button type="button" class="mini" data-act="exp">Export</button>`;
+  el.querySelector('[data-act=exp]').onclick = () => {
+    const data = kind === 'ground' ? exportGroundStation(cfg) : exportSpaceTerminal(cfg, id);
+    download(`${slug(data.name)}.${kind === 'ground' ? 'ground-station' : 'space-terminal'}.json`, JSON.stringify(data, null, 2));
+  };
+  el.querySelector('[data-act=imp]').onclick = () => pickJson((data, fileName) => {
+    cfg = kind === 'ground' ? importGroundStation(cfg, data) : importSpaceTerminal(cfg, id, data);
+    store(); buildForm(); refreshPassList();
+    setStatus(`Imported ${what} "${escapeHtml(kind === 'ground' ? cfg.groundStation.name : cfg.terminals[id].name)}" from ${escapeHtml(fileName)}${id ? ` into terminal ${id}` : ''}.`);
+  });
+  return el;
+}
+
+function pickJson(onData) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = '.json,application/json'; inp.hidden = true;
+  document.body.appendChild(inp);
+  inp.onchange = async () => {
+    const file = inp.files[0];
+    inp.remove();
+    if (!file) return;
+    try { onData(JSON.parse(await file.text()), file.name); showErrors([]); }
+    catch (e) { showErrors([`Could not import ${file.name}: ${e.message}`]); }
+  };
+  inp.click();
 }
 
 // ---- parameter explanations (hover on desktop, tap on touch devices)

@@ -117,3 +117,5 @@ td.win { font-weight: 700; }
 .tip-pop p { margin: 0 0 4px; }
 .tip-pop p:last-child { margin-bottom: 0; }
 @media (max-width: 700px) { .topbar { position: static; } }
+.parttools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; margin: 2px 0 6px; background: #f6f8fb; border-radius: 6px; font-size: 11px; }
+.parttools span { flex: 1 1 160px; }

@@ -326,3 +326,49 @@ export function validateConfig(c) {
   if (c.scenario.linkType === 'S2G' && c.groundStation.minElevationDeg >= c.groundStation.maxElevationDeg) errs.push('Min elevation must be below max elevation');
   return errs;
 }
+
+// ---------------------------------------------------------------------------
+// Separate files for a space terminal and for a ground station (site + atmosphere + ground terminal).
+export const FILE_KIND = { SPACE: 'oct-space-terminal', GROUND: 'oct-ground-station' };
+
+export function exportSpaceTerminal(cfg, id) {
+  return { kind: FILE_KIND.SPACE, version: CONFIG_VERSION, name: cfg.terminals[id].name, terminal: deepClone(cfg.terminals[id]) };
+}
+
+export function exportGroundStation(cfg) {
+  return {
+    kind: FILE_KIND.GROUND, version: CONFIG_VERSION, name: cfg.groundStation.name,
+    site: deepClone(cfg.groundStation), atmosphere: deepClone(cfg.atmosphere), terminal: deepClone(cfg.terminals.B),
+  };
+}
+
+const fillTerminal = (t, def) => mergeInto(deepClone(def), t || {});
+
+// Returns a new config with the space terminal from `data` placed in slot `id` ('A' or 'B').
+// Accepts a space-terminal file or a full configuration (takes its terminal A).
+export function importSpaceTerminal(cfg, id, data) {
+  let t;
+  if (data && data.kind === FILE_KIND.SPACE) t = data.terminal;
+  else if (data && data.kind === FILE_KIND.GROUND) throw new Error('This is a ground station file – import it in the ground station section.');
+  else if (data && data.terminals && data.terminals.A) t = data.terminals.A;
+  else throw new Error('Not a space terminal file (expected "kind": "oct-space-terminal").');
+  const out = deepClone(cfg);
+  out.terminals[id] = fillTerminal(t, DEFAULT_CONFIG.terminals.A);
+  return out;
+}
+
+// Returns a new config with site, atmosphere and ground terminal (slot B) from `data`.
+// Accepts a ground-station file or a full S2G configuration.
+export function importGroundStation(cfg, data) {
+  let site, atmo, t;
+  if (data && data.kind === FILE_KIND.GROUND) ({ site, atmosphere: atmo, terminal: t } = data);
+  else if (data && data.kind === FILE_KIND.SPACE) throw new Error('This is a space terminal file – import it in a terminal section.');
+  else if (data && data.groundStation && data.terminals) { site = data.groundStation; atmo = data.atmosphere; t = data.terminals.B; }
+  else throw new Error('Not a ground station file (expected "kind": "oct-ground-station").');
+  if (!site || typeof site.latDeg !== 'number' || typeof site.lonDeg !== 'number') throw new Error('Ground station file has no valid latitude/longitude.');
+  const out = deepClone(cfg);
+  out.groundStation = mergeInto(deepClone(DEFAULT_CONFIG.groundStation), site);
+  if (atmo) out.atmosphere = mergeInto(deepClone(DEFAULT_CONFIG.atmosphere), atmo);
+  if (t) out.terminals.B = fillTerminal(t, DEFAULT_CONFIG.terminals.B);
+  return out;
+}
