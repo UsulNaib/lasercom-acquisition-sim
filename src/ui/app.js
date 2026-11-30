@@ -603,6 +603,32 @@ const pct = (x) => (x === null || x === undefined ? '–' : `${(x * 100).toFixed
 const roleOf = (c, id) => (c.pat.leader === id ? 'Leader' : 'Follower');
 const termLabel = (c, id) => `${id} · ${roleOf(c, id)}`;
 
+// Re-render without moving what the user is looking at (Safari has no scroll anchoring).
+// The card at the top of the viewport and its offset are remembered while scrolling, so the position
+// can be restored even when the layout above it reflowed before the redraw (e.g. on rotation).
+let viewAnchor = null;
+let resizing = false;
+function rememberAnchor() {
+  if (resizing) return; // keep the position from before the resize
+  const cards = [...document.querySelectorAll('#results .card, #results .status')].filter((c) => !c.hidden);
+  const el = cards.find((c) => c.getBoundingClientRect().bottom > 0);
+  viewAnchor = el && window.scrollY > 0 ? { el, top: el.getBoundingClientRect().top } : null;
+}
+let anchorRaf = 0;
+window.addEventListener('scroll', () => { if (!anchorRaf) anchorRaf = requestAnimationFrame(() => { anchorRaf = 0; rememberAnchor(); }); }, { passive: true });
+
+function renderAllKeepScroll() {
+  const a = viewAnchor;
+  resizing = false;
+  const cards = [...document.querySelectorAll('#results .card')].filter((c) => !c.hidden);
+  for (const c of cards) c.style.minHeight = `${c.offsetHeight}px`;
+  try { renderAll(); } finally {
+    for (const c of cards) c.style.minHeight = '';
+    if (a && a.el.isConnected) { const d = a.el.getBoundingClientRect().top - a.top; if (Math.abs(d) > 1) window.scrollBy(0, d); }
+    rememberAnchor();
+  }
+}
+
 function renderAll() {
   if (!last) return;
   const { cfg: c, geom: g, result: r } = last;
@@ -1065,7 +1091,15 @@ function init() {
     download(`${slug(last.cfg.name)}-results.json`, JSON.stringify({ config: last.cfg, stats: s, perRun }, null, 2));
   };
   let rt = null;
-  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 200); });
+  // Re-render only when the width changes: on iOS the toolbars collapse while scrolling, which fires
+  // height-only resize events – redrawing then made the page jump.
+  let lastW = window.innerWidth;
+  window.addEventListener('resize', () => {
+    if (Math.abs(window.innerWidth - lastW) < 2) return;
+    lastW = window.innerWidth;
+    resizing = true;
+    clearTimeout(rt); rt = setTimeout(() => { resizing = false; renderAllKeepScroll(); }, 200);
+  });
   buildForm();
 }
 
