@@ -53,6 +53,7 @@ function setup(container, height, margin) {
   container.classList.add('viz');
   let canvas = container.querySelector('canvas');
   if (!canvas) { canvas = document.createElement('canvas'); container.appendChild(canvas); }
+  canvas.style.width = '0px'; // let the container take its layout width, not the previous canvas width
   const width = Math.max(260, container.clientWidth || 600);
   const dpr = window.devicePixelRatio || 1;
   canvas.width = width * dpr; canvas.height = height * dpr;

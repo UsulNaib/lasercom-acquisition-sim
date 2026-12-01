@@ -65,9 +65,9 @@ button.mini { padding: 2px 8px; font-size: 12px; }
 .status progress { width: 220px; vertical-align: middle; margin-left: 8px; }
 .errors { background: #fdecec; border: 1px solid #f3b9b9; color: #8a1f1f; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
-.two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; }
-@media (max-width: 1200px) { .two, .grid2 { grid-template-columns: 1fr; } }
+.two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; }
+@media (max-width: 1200px) { .two, .grid2 { grid-template-columns: minmax(0, 1fr); } }
 
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
@@ -85,14 +85,15 @@ th { color: var(--text2); font-weight: 600; position: sticky; top: 0; background
 .tablewrap { max-height: 360px; overflow: auto; margin-top: 8px; }
 .neg { color: var(--critical); font-weight: 600; }
 
-.map { height: 360px; border-radius: 8px; border: 1px solid var(--line); }
+.map { width: 100%; min-width: 0; height: 360px; border-radius: 8px; border: 1px solid var(--line); }
 .scanctl { margin: 6px 0; font-size: 12px; }
 .scanctl input { width: 320px; vertical-align: middle; }
 pre { background: #f6f7f9; padding: 8px; border-radius: 6px; overflow: auto; }
 
 /* charts */
 .viz { position: relative; }
-.viz canvas { display: block; }
+.viz canvas { display: block; max-width: 100%; }
+.two > div, .grid2 > div { min-width: 0; }
 .viz-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text); margin-bottom: 4px; }
 .lg-item { display: inline-flex; align-items: center; gap: 6px; }
 .lg-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: var(--c); margin-right: 4px; vertical-align: -1px; }
