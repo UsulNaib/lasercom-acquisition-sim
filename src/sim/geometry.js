@@ -42,6 +42,40 @@ export function parseTleText(text) {
   return { name: i1 > 0 ? lines[i1 - 1].trim() : '', line1: lines[i1], line2: lines[i1 + 1] };
 }
 
+// Alpha-5 catalogue numbers (A0000 = 100000) for objects beyond 99999.
+function catalogNumber(field) {
+  const f = field.trim();
+  if (/^[0-9]+$/.test(f)) return parseInt(f, 10);
+  const m = /^([A-HJ-NP-Z])([0-9]{4})$/.exec(f);
+  if (!m) return NaN;
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  return (10 + letters.indexOf(m[1])) * 10000 + parseInt(m[2], 10);
+}
+
+/**
+ * All element sets in a TLE / 3LE text (e.g. a CelesTrak or Space-Track download, one or many objects).
+ * Name lines are optional ("0 NAME" from Space-Track is accepted). Returns
+ * [{ name, line1, line2, catnr, epoch (ISO), checksumOk }].
+ */
+export function parseTleFile(text) {
+  const lines = String(text).replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  const out = [];
+  for (let i = 0; i < lines.length - 1; i++) {
+    const l1 = lines[i], l2 = lines[i + 1];
+    if (!(l1.startsWith('1 ') && l2.startsWith('2 ') && l1.length >= 68 && l2.length >= 68)) continue;
+    let name = '';
+    if (i > 0 && !lines[i - 1].startsWith('1 ') && !lines[i - 1].startsWith('2 ')) name = lines[i - 1].replace(/^0 /, '').trim();
+    const line1 = l1.slice(0, 69), line2 = l2.slice(0, 69);
+    const ck = (l) => l.length < 69 || tleChecksum(l) === +l[68];
+    const catnr = catalogNumber(line1.slice(2, 7));
+    let epoch = null;
+    try { epoch = tleEpoch(line1).toISOString(); } catch { /* ignore */ }
+    out.push({ name: name || `NORAD ${catnr}`, line1, line2, catnr, epoch, checksumOk: ck(line1) && ck(line2) });
+    i++;
+  }
+  return out;
+}
+
 export function tleEpoch(line1) {
   const yy = parseInt(line1.slice(18, 20), 10);
   const doy = parseFloat(line1.slice(20, 32));

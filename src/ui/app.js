@@ -1,7 +1,7 @@
 // UI controller: configuration form, JSON load/save, TLE retrieval, simulation runs and result rendering.
 import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig, exportSpaceTerminal, exportGroundStation, importSpaceTerminal, importGroundStation } from '../sim/config.js';
 import { PRESETS } from '../sim/presets.js';
-import { parseTleText, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
+import { parseTleText, parseTleFile, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
@@ -534,6 +534,15 @@ function fieldEl(f) {
     if (f.type === 'norad') {
       btn.textContent = 'Fetch TLE';
       btn.onclick = () => fetchTle(Number(input.value), f.target, wrap);
+      const fileBtn = document.createElement('button');
+      fileBtn.type = 'button'; fileBtn.className = 'mini'; fileBtn.textContent = 'File…';
+      fileBtn.title = 'Import the TLE from a text file (.txt, .tle, .3le – one or many satellites)';
+      fileBtn.onclick = () => importTleFile(f.target, wrap, Number(input.value));
+      row.appendChild(btn);
+      row.appendChild(fileBtn);
+      wrap.appendChild(row);
+      const note0 = document.createElement('div'); note0.className = 'note'; note0.textContent = tleNote(f.target); wrap.appendChild(note0);
+      return finishField(wrap, f);
     } else {
       btn.textContent = 'Now';
       btn.onclick = () => { input.value = new Date().toISOString().slice(0, 19) + 'Z'; onFieldChange(f, input); if (input._syncPicker) input._syncPicker(); };
@@ -594,6 +603,45 @@ function refreshVisibility() {
     d.querySelector('summary').textContent = sectionTitle(d._sec);
     for (const fe of d.querySelectorAll('.field')) fe.hidden = fe._show ? !fe._show(cfg) : false;
   }
+}
+
+const finishField = (w) => w;
+
+// ---- TLE from a local text file (CelesTrak / Space-Track TLE or 3LE, one or many objects)
+function pickTextFile(accept, onText) {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.accept = accept; inp.hidden = true;
+  document.body.appendChild(inp);
+  inp.onchange = async () => {
+    const file = inp.files[0];
+    inp.remove();
+    if (file) onText(await file.text(), file.name);
+  };
+  inp.click();
+}
+
+function importTleFile(target, wrap, wantedId) {
+  pickTextFile('.txt,.tle,.3le,.2le,text/plain', (text, fileName) => {
+    const note = wrap.querySelector('.note');
+    const sets = parseTleFile(text);
+    if (!sets.length) { note.className = 'note err'; note.textContent = `No TLE found in ${fileName}. Expected two lines starting with "1 " and "2 " (optionally preceded by a name line).`; return; }
+    const use = (t) => {
+      const n = applyTle(Number.isFinite(t.catnr) ? t.catnr : wantedId, target, t);
+      n.className = t.checksumOk ? 'note' : 'note err';
+      n.textContent = `${t.name} imported from ${fileName}${t.checksumOk ? '' : ' – warning: TLE checksum does not match, check the lines'}. ${tleNote(target)}.`;
+    };
+    const match = sets.find((t) => t.catnr === wantedId);
+    if (sets.length === 1) { use(sets[0]); return; }
+    if (match) { use(match); return; }
+    // several objects and none matches the NORAD ID: let the user choose
+    note.className = 'note';
+    note.innerHTML = `${sets.length} satellites in ${escapeHtml(fileName)} – choose one: `;
+    const sel = document.createElement('select');
+    sel.className = 'mini';
+    sel.innerHTML = '<option value="">Select…</option>' + sets.map((t, k) => `<option value="${k}">${escapeHtml(t.name)} (${t.catnr}) · epoch ${t.epoch ? t.epoch.slice(0, 16).replace('T', ' ') : '?'}</option>`).join('');
+    sel.onchange = () => { if (sel.value !== '') use(sets[+sel.value]); };
+    note.appendChild(sel);
+  });
 }
 
 // TLEs fetched from CelesTrak are cached in the browser. CelesTrak updates its data about every

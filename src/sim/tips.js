@@ -15,11 +15,11 @@ export const TIPS = {
   'scenario.commStepMs': 'Simulation time step while the terminals are in fine acquisition or communication. Should be shorter than the scintillation correlation time and the loss-of-signal timeout.',
   'scenario.maxScanStepMs': 'Upper limit of the time step while a terminal scans. The step is also limited so the beam moves at most 20 % of its radius per step, so hits are not skipped.',
 
-  'orbit.noradIdA': 'NORAD catalogue number of satellite A. "Fetch TLE" downloads the latest TLE from CelesTrak into the two lines below.',
+  'orbit.noradIdA': 'NORAD catalogue number of satellite A. "Fetch TLE" downloads the latest TLE from CelesTrak into the two lines below.\n"File…" imports it from a text file (TLE or 3LE, e.g. saved from CelesTrak or Space-Track). If the file holds several satellites, the one with this NORAD ID is taken, otherwise you can pick one.',
   'orbit.tleA1': 'Line 1 of the two-line element set of satellite A (69 characters). Paste here if the download does not work.',
   'orbit.tleA2': 'Line 2 of the two-line element set of satellite A (69 characters).',
   'orbit.satBSource': 'Offset of A: satellite B is a copy of A shifted in mean anomaly / RAAN / inclination (quick in-plane or cross-plane crosslinks).\nOwn TLE: use a real second satellite.',
-  'orbit.noradIdB': 'NORAD catalogue number of satellite B. "Fetch TLE" downloads its TLE from CelesTrak.',
+  'orbit.noradIdB': 'NORAD catalogue number of satellite B. "Fetch TLE" downloads its TLE from CelesTrak; "File…" imports it from a TLE/3LE text file.',
   'orbit.tleB1': 'Line 1 of the TLE of satellite B.',
   'orbit.tleB2': 'Line 2 of the TLE of satellite B.',
   'orbit.offsetMeanAnomalyDeg': 'Along-track separation: B is this many degrees ahead (+) of A in the same orbit. 8° in LEO ≈ 940 km.',

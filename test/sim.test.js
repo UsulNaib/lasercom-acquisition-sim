@@ -284,3 +284,17 @@ test('clouds below a mountain station do not block; station-level humidity and w
   assert.match(forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(t0), new Date(t0), 2393), /elevation=2393/);
   assert.match(forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(t0), new Date(t0), 2393), /cloud_cover_850hPa.*geopotential_height_850hPa/);
 });
+
+test('TLE files: several objects, optional name lines, Space-Track "0 " names, checksum check', async () => {
+  const { parseTleFile } = await import('../src/sim/geometry.js');
+  const c = base();
+  const text = `﻿0 ISS (ZARYA)\r\n${c.orbit.tleA1}\r\n${c.orbit.tleA2}\r\n\r\n${c.orbit.tleA1.slice(0, 68)}0\n${c.orbit.tleA2}\n`;
+  const sets = parseTleFile(text);
+  assert.equal(sets.length, 2);
+  assert.equal(sets[0].name, 'ISS (ZARYA)');
+  assert.equal(sets[0].catnr, 25544);
+  assert.ok(sets[0].checksumOk);
+  assert.equal(sets[1].name, 'NORAD 25544');
+  assert.equal(sets[1].checksumOk, false);
+  assert.equal(parseTleFile('no tle here').length, 0);
+});
