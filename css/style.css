@@ -129,3 +129,6 @@ td.win { font-weight: 700; }
 .setups select { max-width: 230px; padding: 5px 6px; border-radius: 6px; border: 1px solid var(--line); background: #fff; }
 .setups button { padding: 5px 10px; }
 .setups button:disabled { opacity: .45; cursor: default; }
+.field .row > input, .field .row > select { flex: 1 1 auto; min-width: 5em; width: auto; }
+.field .row > button { flex: 0 0 auto; white-space: nowrap; }
+.field input.norad { font-variant-numeric: tabular-nums; font-family: inherit; font-size: 14px; }

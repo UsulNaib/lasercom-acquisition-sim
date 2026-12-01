@@ -502,6 +502,12 @@ function fieldEl(f) {
     input = document.createElement('input'); input.type = 'checkbox'; input.checked = !!val;
   } else if (f.type === 'text') {
     input = document.createElement('input'); input.type = 'text'; input.value = val ?? ''; input.spellcheck = false;
+  } else if (f.type === 'norad') {
+    // catalogue number: plain numeric text field (no spinner), full row width with its buttons
+    input = document.createElement('input'); input.type = 'text';
+    input.inputMode = 'numeric'; input.pattern = '[0-9]*'; input.autocomplete = 'off'; input.spellcheck = false;
+    input.className = 'norad'; input.value = val ?? '';
+    wrap.classList.add('wide');
   } else {
     input = document.createElement('input'); input.type = 'number'; input.step = f.step ?? 'any';
     if (f.min !== undefined) input.min = f.min;
