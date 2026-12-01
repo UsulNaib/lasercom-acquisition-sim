@@ -1096,7 +1096,7 @@ function renderGeometry(c, g) {
   };
   const A = c.terminals.A, B = c.terminals.B;
   if (s2g) chart('Elevation at the ground station [deg]', [{ name: 'Elevation', color: C.COLORS.s1, points: x(g.elevDeg) }], {
-    hlines: [{ y: c.groundStation.minElevationDeg, label: 'min', color: C.COLORS.critical }, { y: c.groundStation.maxElevationDeg, label: 'max', color: C.COLORS.critical }], yMin: 0, yMax: 90,
+    hlines: [{ y: c.groundStation.minElevationDeg, label: `min ${c.groundStation.minElevationDeg}°`, color: C.COLORS.critical }, { y: c.groundStation.maxElevationDeg, label: `max ${c.groundStation.maxElevationDeg}°`, color: C.COLORS.critical }], yMin: 0, yMax: 90, yTicks: [0, 30, 60, 90],
   });
   else chart('Line-of-sight grazing altitude [km]', [{ name: 'Grazing altitude', color: C.COLORS.s1, points: x(g.grazingKm) }], {
     hlines: [{ y: c.constraints.earthGrazingAltKm, label: 'min', color: C.COLORS.critical }],

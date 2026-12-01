@@ -17,17 +17,21 @@ function niceTicks(min, max, count = 6) {
   if (!isFinite(min) || !isFinite(max)) return [];
   if (min === max) { min -= 1; max += 1; }
   const span = max - min;
-  const step0 = span / count;
-  const mag = Math.pow(10, Math.floor(Math.log10(step0)));
-  const norm = step0 / mag;
-  const step = (norm >= 5 ? 10 : norm >= 2 ? 5 : norm >= 1 ? 2 : 1) * mag;
+  const raw = span / Math.max(2, count);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  // choose the "nice" step (1, 2, 2.5, 5, 10 × 10^n) whose tick count is closest to the target
+  let best = null;
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    const step = m * mag;
+    const n = Math.floor(max / step + 1e-9) - Math.ceil(min / step - 1e-9) + 1;
+    const score = Math.abs(n - count - 1) + (n < 3 ? 10 : 0);
+    if (!best || score < best.score) best = { step, score };
+  }
   const ticks = [];
-  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) ticks.push(+v.toPrecision(12));
+  for (let v = Math.ceil(min / best.step - 1e-9) * best.step; v <= max + best.step * 1e-9; v += best.step) ticks.push(+v.toPrecision(12));
   return ticks;
 }
 
-// Min/max without spreading the array into arguments (large arrays overflow the call stack,
-// especially in Safari/WebKit).
 export function arrMin(a, f = (x) => x) { let m = Infinity; for (const v of a) { const x = f(v); if (x < m) m = x; } return m; }
 export function arrMax(a, f = (x) => x) { let m = -Infinity; for (const v of a) { const x = f(v); if (x > m) m = x; } return m; }
 
@@ -72,11 +76,11 @@ function legend(container, items) {
   el.innerHTML = items.map((it) => `<span class="lg-item"><span class="lg-sw${it.dash ? ' dash' : ''}" style="--c:${it.color}"></span>${it.name}</span>`).join('');
 }
 
-function axes(g, xs, ys, xLabel, yLabel, xFmt = fmtNum, yFmt = fmtNum) {
+function axes(g, xs, ys, xLabel, yLabel, xFmt = fmtNum, yFmt = fmtNum, yTicks = null) {
   const { ctx, m, pw, ph } = g;
   ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 1;
   ctx.fillStyle = COLORS.text2; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-  for (const v of ys ? niceTicks(ys.min, ys.max, Math.max(3, Math.floor(ph / 40))) : []) {
+  for (const v of ys ? (yTicks || niceTicks(ys.min, ys.max, Math.max(4, Math.floor(ph / 28)))) : []) {
     const y = ys.map(v);
     if (y < m.t - 1 || y > m.t + ph + 1) continue;
     ctx.beginPath(); ctx.moveTo(m.l, y + 0.5); ctx.lineTo(m.l + pw, y + 0.5); ctx.stroke();
@@ -135,7 +139,7 @@ export function lineChart(container, series, opts = {}) {
     const x0 = Math.max(g.m.l, xs.map(b.x0)), x1 = Math.min(g.m.l + g.pw, xs.map(b.x1));
     if (x1 > x0) ctx.fillRect(x0, g.m.t, x1 - x0, g.ph);
   }
-  axes(g, xs, ys, opts.xLabel, opts.yLabel, opts.xFmt, opts.yFmt);
+  axes(g, xs, ys, opts.xLabel, opts.yLabel, opts.xFmt, opts.yFmt, opts.yTicks);
   for (const v of opts.vlines || []) {
     const x = xs.map(v.x);
     if (x < g.m.l || x > g.m.l + g.pw) continue;
@@ -274,7 +278,7 @@ export function stackedArea(container, x, layers, opts = {}) {
     ctx.closePath(); ctx.fillStyle = layer.color; ctx.fill();
     ctx.strokeStyle = COLORS.surface; ctx.lineWidth = 1; ctx.stroke();
   }
-  axes(g, xs, ys, opts.xLabel, opts.yLabel, opts.xFmt, (v) => `${Math.round(v * 100)}%`);
+  axes(g, xs, ys, opts.xLabel, opts.yLabel, opts.xFmt, (v) => `${Math.round(v * 100)}%`, [0, 0.25, 0.5, 0.75, 1]);
   legend(container, layers.filter((l) => l.values.some((v) => v > 0)).map((l) => ({ name: l.name, color: l.color })));
   const tip = tooltipEl(container);
   const base = ctx.getImageData(0, 0, g.canvas.width, g.canvas.height);
