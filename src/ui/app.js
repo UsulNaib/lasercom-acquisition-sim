@@ -225,21 +225,19 @@ function refreshPassList() {
     return;
   }
   const minEl = cfg.groundStation.minElevationDeg;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const short = (d) => `${d.getUTCDate()} ${MON[d.getUTCMonth()]} ${d.toISOString().slice(11, 16)}Z`;
+  const snap = cfg.weather.snapshot;
+  const wxOf = (p) => (snap && snapshotCovers(snap, p.tMax.getTime(), p.tMax.getTime()) ? ensembleAt(snap, p.tMax.getTime(), cfg.groundStation.altM) : null);
   const first = document.createElement('option');
   first.value = ''; first.textContent = passes.length ? 'First pass in the window' : '– no pass above the min elevation –';
   sel.appendChild(first);
-  passes.forEach((p, k) => {
+  const info = passes.map((p) => ({ p, wx: wxOf(p) }));
+  info.forEach(({ p, wx }, k) => {
     const o = document.createElement('option');
     o.value = p.rise.toISOString();
-    let wx = '';
-    const snap = cfg.weather.snapshot;
-    if (snap && snapshotCovers(snap, p.tMax.getTime(), p.tMax.getTime())) {
-      const e = ensembleAt(snap, p.tMax.getTime(), cfg.groundStation.altM);
-      wx = ` · ☁ ${Math.round(e.mean * 100)}% (${Math.round(e.p10 * 100)}–${Math.round(e.p90 * 100)}) above OGS`
-        + (e.totalMean != null ? `, ${Math.round(e.totalMean * 100)}% all heights` : '')
-        + (e.high >= 0.05 ? `, cirrus ${Math.round(e.high * 100)}%` : '');
-    }
-    o.textContent = `#${k + 1}  ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z · max ${p.maxEl.toFixed(0)}° · ${(p.aboveMinS / 60).toFixed(1)} min > ${minEl}°${p.sunElDeg > 0 ? ' · ☀' : ''}${wx}`;
+    // compact entry; full details are shown below the selector
+    o.textContent = `#${k + 1} ${short(p.rise)} · ${p.maxEl.toFixed(0)}°${p.sunElDeg > 0 ? ' ☀' : ''}${wx ? ` · ☁${Math.round(wx.mean * 100)}%` : ''}`;
     sel.appendChild(o);
   });
   const cur = cfg.scenario.passRiseUtc;
@@ -249,7 +247,15 @@ function refreshPassList() {
   if (note) {
     note.className = 'note';
     const start = resolveStartTime(cfg);
-    note.textContent = `${passes.length} pass${passes.length === 1 ? '' : 'es'} between ${start.toISOString().slice(0, 16).replace('T', ' ')}Z and +${cfg.scenario.passSearchDays} days.`;
+    const k = match ? passes.indexOf(match) : 0;
+    const it = info[k];
+    let detail = '';
+    if (it) {
+      const { p, wx } = it;
+      detail = `Pass #${k + 1}${match ? '' : ' (first)'}: rise ${p.rise.toISOString().slice(0, 16).replace('T', ' ')}Z, max elevation ${p.maxEl.toFixed(1)}° at ${p.tMax.toISOString().slice(11, 16)}Z, ${(p.aboveMinS / 60).toFixed(1)} min above ${minEl}°${p.sunElDeg > 0 ? ', daylight ☀' : ', night'}.`;
+      if (wx) detail += ` Cloud above the OGS ${Math.round(wx.mean * 100)}% (${Math.round(wx.p10 * 100)}–${Math.round(wx.p90 * 100)}%)${wx.totalMean != null ? `, all heights ${Math.round(wx.totalMean * 100)}%` : ''}${wx.high >= 0.05 ? `, cirrus ${Math.round(wx.high * 100)}%` : ''}.`;
+    }
+    note.textContent = `${detail} ${passes.length} pass${passes.length === 1 ? '' : 'es'} between ${start.toISOString().slice(0, 16).replace('T', ' ')}Z and +${cfg.scenario.passSearchDays} days.`.trim();
   }
 }
 
@@ -646,7 +652,7 @@ function onFieldChange(f, input) {
   if (AUTO_TRIGGERS.test(f.path) && applyAutoAtmosphere()) syncAutoInputs();
   store();
   if (PASS_INPUTS.test(f.path)) refreshPassList();
-  if (f.type === 'pass') { showGeometryOnly(); return; }
+  if (f.type === 'pass') { refreshPassList(); showGeometryOnly(); return; }
   if (f.path === 'scenario.linkType') buildForm();
   else if (VIS_PATHS.test(f.path)) refreshVisibility();
   if (f.path.startsWith('orbit.') || f.path.startsWith('scenario.')) document.querySelectorAll('.field .note').forEach((n) => {
