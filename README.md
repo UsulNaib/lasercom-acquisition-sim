@@ -1,8 +1,8 @@
-# OCT PAT Acquisition Simulator
+# Lasercom Acquisition Simulator
 
 A browser-based Monte Carlo simulator for **leader/follower (lead/follow) acquisition** between two optical communication terminals. It is modelled on the time-scheduled, beaconless pointing, acquisition and tracking (PAT) state machine of the public **SDA Optical Communications Terminal (OCT) Standard v3.x**. It covers **space-to-ground** and **space-to-space** links.
 
-**Live app:** https://usulnaib.github.io/oct-pat-simulator/
+**Live app:** https://usulnaib.github.io/lasercom-acquisition-sim/
 
 The simulator estimates the probability that acquisition succeeds, and how long it takes, for a given timing sequence. It includes realistic imperfections and the real pass geometry. The terminal states are simulated over the **whole pass or link window**, so you can see reacquisition after a terminal hits an angular limit, the keyhole or the Sun-exclusion zone.
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>OCT PAT Acquisition Simulator – leader/follower</title>
+  <title>Lasercom Acquisition Simulator – leader/follower PAT</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
   <link rel="stylesheet" href="css/style.css">
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
@@ -11,8 +11,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>OCT PAT Acquisition Simulator</h1>
-      <span class="sub">Leader/follower acquisition per the SDA OCT Standard v3.x state machine · Monte Carlo</span>
+      <h1>Lasercom Acquisition Simulator</h1>
+      <span class="sub">Leader/follower PAT for laser communication links (SDA OCT v3.x state machine) · Monte Carlo · space–ground &amp; crosslinks</span>
     </div>
     <div class="actions">
       <div class="setups" role="group" aria-label="Configurations saved in this browser">
@@ -126,7 +126,7 @@
 
       <footer class="foot small muted">
         Model of the time-scheduled, beaconless lead/follow PAT sequence (Standby → Phase 1A → 1B → 2 → Fine acquisition → Communication, Prepare/Stop)
-        described in the public SDA OCT Standard. Parameter values are illustrative, not normative. Version <code>__APP_VERSION__</code>. TLEs are fetched from CelesTrak. Cloud forecasts: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a> (CC BY 4.0).
+        described in the public SDA OCT Standard. Parameter values are illustrative, not normative. Version <code>__APP_VERSION__</code> · <a href="https://github.com/UsulNaib/lasercom-acquisition-sim" target="_blank" rel="noopener">Source on GitHub</a> (Apache-2.0). TLEs are fetched from CelesTrak. Cloud forecasts: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a> (CC BY 4.0).
       </footer>
     </section>
   </main>

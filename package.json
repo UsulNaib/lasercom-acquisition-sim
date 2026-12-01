@@ -1,5 +1,5 @@
 {
-  "name": "oct-pat-simulator",
+  "name": "lasercom-acquisition-sim",
   "version": "1.0.0",
   "description": "Monte Carlo simulator for leader/follower optical terminal acquisition (SDA OCT-style PAT state machine)",
   "type": "module",
