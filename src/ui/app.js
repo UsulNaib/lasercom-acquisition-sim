@@ -965,7 +965,7 @@ function renderSummary(c, g, r) {
     add(`${id}'s knowledge of partner`, `${e.toFixed(2)} km 1σ along-track (${T.usesTleForPartner ? 'TLE' : 'precise'})`);
   }
   if (c.scenario.linkType === 'S2G') {
-    if (r && r.stats.weather) add('Clouds', `forecast, ${r.stats.weather.label}, ${r.stats.weather.members} members (fetched ${r.stats.weather.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC): mean ${(r.stats.weather.meanBlocked * 100).toFixed(0)}% of the pass blocked`);
+    if (r && r.stats.weather) add('Clouds', `${r.stats.weather.label}, ${r.stats.weather.members} member${r.stats.weather.members === 1 ? '' : 's'} (fetched ${r.stats.weather.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC): mean ${(r.stats.weather.meanBlocked * 100).toFixed(0)}% of the pass blocked`);
     else if (c.weather.enabled) add('Clouds', 'forecast enabled');
     else add('Clouds', c.atmosphere.cloudCoverFraction > 0 ? `manual: ${(c.atmosphere.cloudCoverFraction * 100).toFixed(0)}% blocked, mean ${c.atmosphere.cloudMeanBlockS} s` : 'clear sky (manual setting)');
   }

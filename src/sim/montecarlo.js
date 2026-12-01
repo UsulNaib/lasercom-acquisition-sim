@@ -49,7 +49,7 @@ export function runMonteCarlo(cfg, geom, onProgress) {
   if (wx) {
     const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
     stats.weather = {
-      model: cfg.weather.model, label: WEATHER_MODELS[cfg.weather.model]?.label || cfg.weather.model,
+      model: cfg.weather.snapshot.model, label: cfg.weather.snapshot.kind === 'historical' ? 'archived forecast (best model, deterministic)' : (WEATHER_MODELS[cfg.weather.snapshot.model]?.label || cfg.weather.snapshot.model),
       members: wx.length, fetchedUtc: cfg.weather.snapshot.fetchedUtc,
       meanBlocked: mean(wx.map((w) => mean(Array.from(w.fBlock)))),
       fBlockMean: Array.from({ length: geom.n }, (_, i) => mean(wx.map((w) => w.fBlock[i]))),
