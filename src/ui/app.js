@@ -1,6 +1,6 @@
 // UI controller: configuration form, JSON load/save, TLE retrieval, simulation runs and result rendering.
 import { DEFAULT_CONFIG, SCHEMA, normalizeConfig, getPath, setPath, deepClone, validateConfig, exportSpaceTerminal, exportGroundStation, importSpaceTerminal, importGroundStation } from '../sim/config.js';
-import { PRESETS } from '../sim/presets.js';
+import { PRESETS, applyTemplate } from '../sim/presets.js';
 import { parseTleText, parseTleFile, tleEpoch, violText, computeGeometry, geometryToPlain, resolveStartTime, listPasses } from '../sim/geometry.js';
 import { ST_NAME, ST_ORDER, tleErrorKm } from '../sim/pat.js';
 import { linkBudgetTable } from '../sim/linkbudget.js';
@@ -46,21 +46,31 @@ function setActive(rec) {
 }
 function markClean() { activeJson = JSON.stringify(cfg); setupDirty = false; }
 
+let fromExample = null; // label of the example the current (unsaved) configuration came from
 async function renderSetupMenu() {
   const sel = $('savedSel');
   if (!sel) return;
   sel.innerHTML = '';
   const head = document.createElement('option');
   head.value = '';
-  head.textContent = setupList.length ? (activeSetup ? '— Unsaved / other —' : '— Saved setups —') : '— No saved setups —';
+  head.textContent = activeSetup ? '— Unsaved / other —' : fromExample ? `— Unsaved (from example: ${fromExample}) —` : '— Unsaved configuration —';
   sel.appendChild(head);
+  const mine = document.createElement('optgroup');
+  mine.label = setupList.length ? 'My setups' : 'My setups (none yet – use Save as…)';
   for (const s of setupList) {
     const o = document.createElement('option');
     o.value = s.id;
     const isActive = activeSetup && s.id === activeSetup.id;
     o.textContent = `${s.name}${isActive && setupDirty ? ' • (changed)' : ''}`;
-    sel.appendChild(o);
+    mine.appendChild(o);
   }
+  sel.appendChild(mine);
+  const ex = document.createElement('optgroup');
+  ex.label = 'Examples (keep your orbit, pass & weather)';
+  for (const [k, p] of Object.entries(PRESETS)) {
+    const o = document.createElement('option'); o.value = `ex:${k}`; o.textContent = p.label; ex.appendChild(o);
+  }
+  sel.appendChild(ex);
   sel.value = activeSetup && setupList.some((s) => s.id === activeSetup.id) ? activeSetup.id : '';
   $('btnSaveSetup').disabled = !activeSetup || !setupDirty;
   $('btnRenameSetup').disabled = !activeSetup;
@@ -94,12 +104,31 @@ async function saveSetupAs() {
   if (existing && !window.confirm(`A setup named "${name}" exists. Replace it?`)) return;
   try {
     const rec = await putSetup({ id: existing ? existing.id : newId(), name, cfg: deepClone(cfg) });
-    setActive(rec); markClean(); await refreshSetups();
+    setActive(rec); fromExample = null; markClean(); await refreshSetups();
     setStatus(`Saved "${escapeHtml(name)}" in this browser. Pick it from the menu to switch back to it at any time.`);
   } catch (e) { setupErr(e); }
 }
 
+function applyExample(key) {
+  if (setupDirty && !window.confirm(`"${activeSetup.name}" has unsaved changes. Apply the example anyway and discard them?`)) { renderSetupMenu(); return; }
+  cfg = applyTemplate(key, cfg);
+  // keyhole example: put the keyhole limit below the culmination of the selected pass so it is hit
+  if (key === 's2g-keyhole') {
+    const sp = selectedPass();
+    if (sp) cfg.groundStation.maxElevationDeg = Math.max(cfg.groundStation.minElevationDeg + 5, Math.floor(sp.pass.maxEl - 8));
+  }
+  setActive(null); setupDirty = false; activeJson = null;
+  fromExample = PRESETS[key].label;
+  applyAutoAtmosphere();
+  store(); buildForm(); showErrors([]);
+  last = null; lastCompare = null;
+  for (const cid of ['cardSummary', 'cardCompare', 'cardGeometry', 'cardTimeline', 'cardAcq', 'cardScan', 'cardRuns']) $(cid).hidden = true;
+  setStatus(`Applied example "${escapeHtml(PRESETS[key].label)}" – your orbit, pass, ground-station site and weather were kept. Use <b>Save as…</b> to keep it.`);
+  renderSetupMenu();
+}
+
 async function switchSetup(id) {
+  if (id && id.startsWith('ex:')) { applyExample(id.slice(3)); return; }
   if (activeSetup && id === activeSetup.id) return;
   if (setupDirty && !window.confirm(`"${activeSetup.name}" has unsaved changes. Switch anyway and discard them?`)) { renderSetupMenu(); return; }
   if (!id) { setActive(null); setupDirty = false; renderSetupMenu(); return; }
@@ -107,6 +136,7 @@ async function switchSetup(id) {
     const rec = await getSetup(id);
     if (!rec) throw new Error('setup not found');
     cfg = normalizeConfig(rec.cfg);
+    fromExample = null;
     setActive(rec);
     applyAutoAtmosphere();
     markClean();
@@ -1310,9 +1340,6 @@ function init() {
       renderSetupMenu();
     }
   })();
-  const sel = $('preset');
-  for (const [k, p] of Object.entries(PRESETS)) { const o = document.createElement('option'); o.value = k; o.textContent = p.label; sel.appendChild(o); }
-  $('btnLoadPreset').onclick = () => { cfg = PRESETS[sel.value].make(); setActive(null); applyAutoAtmosphere(); store(); renderSetupMenu(); buildForm(); setStatus(`Loaded example "${PRESETS[sel.value].label}".`); };
   $('btnSave').onclick = () => download(`${slug(cfg.name)}.json`, JSON.stringify(cfg, null, 2));
   $('btnOpen').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (ev) => {
@@ -1320,7 +1347,7 @@ function init() {
     if (!file) return;
     try {
       cfg = normalizeConfig(JSON.parse(await file.text()));
-      setActive(null); store(); renderSetupMenu(); buildForm(); showErrors([]);
+      setActive(null); fromExample = null; store(); renderSetupMenu(); buildForm(); showErrors([]);
       setStatus(`Loaded configuration "${escapeHtml(cfg.name)}" from ${escapeHtml(file.name)}.`);
     } catch (e) { showErrors([`Could not read ${file.name}: ${e.message}`]); }
     ev.target.value = '';

@@ -92,7 +92,7 @@ Either terminal can lead. On a space-to-ground link, choose **Satellite leads** 
 - **Save** writes changes back to the selected setup. A "• (changed)" mark shows unsaved edits, and you are asked before they would be discarded.
 - **Rename** and **Delete** manage the selected setup.
 
-Setups stay until you delete them or clear the site data. They are tied to this browser and device; use Export/Import JSON to move them elsewhere.
+The same menu lists the **examples** as templates. An example sets the scenario: link type, terminals, PAT timing, atmosphere settings. It keeps your orbit/TLE, time window, selected pass, ground-station site and weather forecast, so it works with your current data. Setups stay until you delete them or clear the site data. They are tied to this browser and device; use Export/Import JSON to move them elsewhere.
 
 Every parameter is editable in the web interface. Hover over a parameter (or tap the ⓘ on touch screens) to see what it means and how the model uses it. **Export JSON** downloads the configuration and **Import JSON…** loads one back. Missing keys are filled from the defaults, so older files keep working. Example files are in [`presets/`](presets/).
 

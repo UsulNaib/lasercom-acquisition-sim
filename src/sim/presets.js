@@ -11,7 +11,7 @@ function spaceTerminal(name, mountAxis) {
 
 export const PRESETS = {
   's2g-iss': {
-    label: 'Space→ground: ISS over OGS Tenerife (TLE)',
+    label: 'Space→ground: default (LEO satellite ↔ optical ground station)',
     make: () => deepClone(DEFAULT_CONFIG),
   },
   's2g-keyhole': {
@@ -19,7 +19,7 @@ export const PRESETS = {
     make: () => normalizeConfig({
       name: 'S2G – keyhole and deep fades causing reacquisition',
       groundStation: { maxElevationDeg: 45 },
-      atmosphere: { scintIndexUplinkZenith: 0.8 },
+      atmosphere: { autoProfile: false, scintIndexUplinkZenith: 0.8 },
       terminals: { A: { trackSensitivityDbm: -38, fineSensitivityDbm: -45 } },
       pat: { warmStartThresholdUrad: 400 },
     }),
@@ -57,3 +57,22 @@ export const PRESETS = {
     }),
   },
 };
+
+// Apply an example as a template: take its scenario (link type, terminals, PAT timing, atmosphere
+// settings) but keep the user's orbit, time window, selected pass, ground-station site, weather
+// forecast and Monte Carlo settings.
+export function applyTemplate(key, current) {
+  const ex = PRESETS[key].make();
+  if (!current) return ex;
+  const cur = deepClone(current);
+  ex.orbit.noradIdA = cur.orbit.noradIdA;
+  ex.orbit.tleA1 = cur.orbit.tleA1;
+  ex.orbit.tleA2 = cur.orbit.tleA2;
+  if (ex.orbit.satBSource === 'tle') { ex.orbit.noradIdB = cur.orbit.noradIdB; ex.orbit.tleB1 = cur.orbit.tleB1; ex.orbit.tleB2 = cur.orbit.tleB2; }
+  for (const k of ['startTimeUtc', 'assumedTleAgeDays', 'passSearchDays', 'passRiseUtc', 'runs', 'seed']) ex.scenario[k] = cur.scenario[k];
+  for (const k of ['name', 'latDeg', 'lonDeg', 'altM']) ex.groundStation[k] = cur.groundStation[k];
+  ex.weather = cur.weather;
+  ex.ephemeris = cur.ephemeris;
+  ex.name = `${PRESETS[key].label.replace(/\s*\(.*\)$/, '')}`;
+  return ex;
+}

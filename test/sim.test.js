@@ -322,3 +322,24 @@ test('empty leading/trailing hours are trimmed from a weather snapshot; all-empt
   assert.equal(sn.members[0].total.length, 3);
   assert.throws(() => parseEnsemble({ hourly: { time, cloud_cover: time.map(() => null) } }, 'x'), /no cloud data/);
 });
+
+test('examples applied as templates keep orbit, time window, site and weather', async () => {
+  const { applyTemplate } = await import('../src/sim/presets.js');
+  const cur = base();
+  cur.orbit.tleA1 = 'MYTLE1'; cur.orbit.tleA2 = 'MYTLE2'; cur.orbit.noradIdA = 68495;
+  cur.scenario.startTimeUtc = '2026-11-22T01:00:00Z'; cur.scenario.passRiseUtc = '2026-11-22T02:56:21Z'; cur.scenario.runs = 42;
+  cur.groundStation.latDeg = 47.1; cur.groundStation.altM = 600;
+  cur.weather.enabled = true; cur.weather.snapshot = { times: [1], members: [{}] };
+  const ex = applyTemplate('s2s-inplane', cur);
+  assert.equal(ex.scenario.linkType, 'S2S');
+  assert.equal(ex.orbit.tleA1, 'MYTLE1');
+  assert.equal(ex.orbit.satBSource, 'offset');
+  assert.equal(ex.scenario.startTimeUtc, '2026-11-22T01:00:00Z');
+  assert.equal(ex.scenario.runs, 42);
+  assert.equal(ex.groundStation.latDeg, 47.1);
+  assert.ok(ex.weather.snapshot);
+  assert.equal(ex.terminals.A.mountAxis, 'velocity'); // scenario part comes from the example
+  const kh = applyTemplate('s2g-keyhole', cur);
+  assert.equal(kh.atmosphere.autoProfile, false);
+  assert.equal(kh.groundStation.altM, 600);
+});

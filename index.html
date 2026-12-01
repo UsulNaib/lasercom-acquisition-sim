@@ -16,16 +16,12 @@
     </div>
     <div class="actions">
       <div class="setups" role="group" aria-label="Configurations saved in this browser">
-        <select id="savedSel" title="Configurations saved in this browser – pick one to switch"></select>
+        <select id="savedSel" title="Your saved setups and the built-in examples – pick one to switch"></select>
         <button id="btnSaveSetup" class="ghost" title="Save changes to the selected setup">Save</button>
         <button id="btnSaveAs" class="ghost" title="Save the current configuration under a new name">Save as…</button>
         <button id="btnRenameSetup" class="ghost" title="Rename the selected setup">Rename</button>
         <button id="btnDelSetup" class="ghost" title="Delete the selected setup">Delete</button>
       </div>
-      <label class="inline">Example
-        <select id="preset"></select>
-      </label>
-      <button id="btnLoadPreset" class="ghost">Load example</button>
       <button id="btnOpen" class="ghost">Import JSON…</button>
       <input id="fileInput" type="file" accept=".json,application/json" hidden>
       <button id="btnSave" class="ghost">Export JSON</button>
