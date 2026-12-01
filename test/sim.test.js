@@ -298,3 +298,16 @@ test('TLE files: several objects, optional name lines, Space-Track "0 " names, c
   assert.equal(sets[1].checksumOk, false);
   assert.equal(parseTleFile('no tle here').length, 0);
 });
+
+test('weather source for past periods: archived ensemble ≤ 90 days, historical forecast back to 2016', async () => {
+  const { weatherSource, forecastUrl } = await import('../src/sim/weather.js');
+  const now = Date.UTC(2026, 11, 1);
+  assert.equal(weatherSource(now + 5 * 86400e3, now), 'ensemble');
+  assert.equal(weatherSource(now - 9 * 86400e3, now), 'ensemble');
+  assert.equal(weatherSource(now - 200 * 86400e3, now), 'historical');
+  assert.equal(weatherSource(Date.UTC(2008, 8, 21), now), null);
+  const h = forecastUrl(28.3, -16.5, 'ecmwf_ifs025', new Date(Date.UTC(2025, 0, 1)), new Date(Date.UTC(2025, 0, 3)), 2393, 'historical');
+  assert.match(h, /^https:\/\/historical-forecast-api\.open-meteo\.com\/v1\/forecast\?/);
+  assert.doesNotMatch(h, /models=/);
+  assert.match(h, /start_date=2025-01-01&end_date=2025-01-03|start_date=2025-01-01.*end_date=2025-01-03/);
+});

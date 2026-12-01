@@ -7,7 +7,7 @@ import { linkBudgetTable } from '../sim/linkbudget.js';
 import { tipFor } from '../sim/tips.js';
 import { listSetups, getSetup, putSetup, deleteSetup, newId } from './store.js';
 import { ATM_PROFILES, atmosphereAt } from '../sim/atmosphere.js';
-import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels, cloudProfile } from '../sim/weather.js';
+import { WEATHER_MODELS, forecastUrl, parseEnsemble, snapshotCovers, snapshotRange, ensembleAt, weatherSeries, ensembleStation, ensembleMedian, hasPressureLevels, cloudProfile, weatherSource } from '../sim/weather.js';
 import { autoAtmosphere, AUTO_FIELDS } from '../sim/atmoauto.js';
 import * as C from './charts.js';
 
@@ -317,31 +317,41 @@ function updateWeatherNote(msg, isErr) {
     : `No pressure-level clouds for this model: only the part of the low/mid layers above ${cfg.groundStation.altM} m is counted.`;
   const cell = snap.modelElevationM != null ? ` Grid point at ${Math.round(snap.modelElevationM)} m.` : '';
   const stale = snap.stationAltM != null && Math.abs(snap.stationAltM - cfg.groundStation.altM) > 50 ? ' Station altitude changed since the fetch – fetch again.' : '';
-  note.textContent = `${WEATHER_MODELS[snap.model]?.label || snap.model}: ${snap.members.length} members, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. ${lv}${cell}${stale} Weather data by Open-Meteo.com (CC BY 4.0).`;
+  const what = snap.kind === 'historical' ? 'Archived forecast (best available model, deterministic)' : (WEATHER_MODELS[snap.model]?.label || snap.model);
+  note.textContent = `${what}: ${snap.members.length} member${snap.members.length === 1 ? '' : 's'}, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. ${lv}${cell}${stale} Weather data by Open-Meteo.com (CC BY 4.0).`;
 }
 
 async function fetchWeather() {
   try {
     const start = resolveStartTime(cfg);
     const now = Date.now();
-    if (start.getTime() < now - 2 * 86400e3) throw new Error(`The search start (${start.toISOString().slice(0, 16)}Z) is in the past. Forecasts start about 2 days ago – press "Now" at Search start (and fetch a fresh TLE).`);
+    const source = weatherSource(start.getTime(), now);
+    if (!source) throw new Error(`Weather archives start in 2016; the search start ${start.toISOString().slice(0, 10)} is earlier.`);
     const model = WEATHER_MODELS[cfg.weather.model] || WEATHER_MODELS.ecmwf_ifs025;
-    const days = Math.min(cfg.scenario.passSearchDays || 2, model.days);
-    if (start.getTime() > now + model.days * 86400e3) throw new Error(`The search start is beyond the ${model.days}-day range of this model.`);
-    const end = new Date(Math.min(start.getTime() + (days + 1) * 86400e3, now + model.days * 86400e3));
-    updateWeatherNote('Fetching the ensemble forecast from Open-Meteo…');
-    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end, cfg.groundStation.altM));
+    const days = cfg.scenario.passSearchDays || 2;
+    if (source === 'ensemble' && start.getTime() > now + model.days * 86400e3) throw new Error(`The search start is beyond the ${model.days}-day range of this model.`);
+    // historical: the whole window; ensemble: up to the model's forecast horizon
+    const endMs = source === 'historical'
+      ? Math.min(start.getTime() + (days + 1) * 86400e3, now - 86400e3)
+      : Math.min(start.getTime() + (days + 1) * 86400e3, now + model.days * 86400e3);
+    const end = new Date(Math.max(endMs, start.getTime()));
+    updateWeatherNote(source === 'historical'
+      ? 'Fetching the archived (historical) forecast from Open-Meteo…'
+      : 'Fetching the ensemble forecast from Open-Meteo…');
+    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end, cfg.groundStation.altM, source));
     const json = await res.json().catch(() => null);
     if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
-    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model, new Date(), cfg.groundStation.altM);
+    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model, new Date(), cfg.groundStation.altM, source);
     if (!cfg.weather.enabled) cfg.weather.enabled = true;
     applyAutoAtmosphere();
     store();
     buildForm();
-    setStatus('Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
+    setStatus(source === 'historical'
+      ? 'Archived weather loaded (deterministic forecast, one member – no ensemble spread for periods older than 90 days). Press <b>Run simulation</b>.'
+      : 'Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
     if (last) { last = null; showGeometryOnly(); } // refresh the geometry panel with the new forecast
   } catch (e) {
-    updateWeatherNote(`Could not fetch the forecast: ${e.message}`, true);
+    updateWeatherNote(`Could not fetch the weather: ${e.message}`, true);
   }
 }
 

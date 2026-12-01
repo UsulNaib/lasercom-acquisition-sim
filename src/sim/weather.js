@@ -29,7 +29,17 @@ const LOW_KM = 1.5, MID_KM = 5, HIGH_KM = 9;
 
 const ymd = (d) => d.toISOString().slice(0, 10);
 
-export function forecastUrl(lat, lon, model, start, end, elevationM) {
+// Which archive serves a period: the ensemble API keeps the last 93 days (Open-Meteo source,
+// historyStartDate = now − 93 d); older periods back to 2016 come from the historical-forecast API
+// (archived deterministic forecasts, one member).
+export const ENSEMBLE_HISTORY_DAYS = 90;
+export const HISTORICAL_START = Date.UTC(2016, 0, 1);
+export function weatherSource(startMs, nowMs = Date.now()) {
+  if (startMs < HISTORICAL_START) return null;
+  return startMs >= nowMs - ENSEMBLE_HISTORY_DAYS * 86400e3 ? 'ensemble' : 'historical';
+}
+
+export function forecastUrl(lat, lon, model, start, end, elevationM, source = 'ensemble') {
   const hourly = [
     ...Object.values(VARS),
     ...CLOUD_LEVELS.map((l) => `cloud_cover_${l}hPa`),
@@ -44,6 +54,10 @@ export function forecastUrl(lat, lon, model, start, end, elevationM) {
     start_date: ymd(start), end_date: ymd(end),
   });
   if (Number.isFinite(elevationM)) q.set('elevation', String(Math.round(elevationM)));
+  if (source === 'historical') {
+    q.delete('models'); // best available model for that date
+    return `https://historical-forecast-api.open-meteo.com/v1/forecast?${q}`;
+  }
   return `https://ensemble-api.open-meteo.com/v1/ensemble?${q}`;
 }
 
@@ -51,7 +65,7 @@ const round = (arr, d) => arr.map((v) => (v === null || v === undefined ? null :
 const hasData = (arr) => Array.isArray(arr) && arr.some((v) => v !== null && v !== undefined);
 
 // Turn the API response into a compact snapshot that is stored in the configuration JSON.
-export function parseEnsemble(json, model, fetchedAt = new Date(), stationAltM = null) {
+export function parseEnsemble(json, model, fetchedAt = new Date(), stationAltM = null, source = 'ensemble') {
   if (!json || json.error) throw new Error(json && json.reason ? `Open-Meteo: ${json.reason}` : 'Empty response from Open-Meteo');
   const h = json.hourly;
   if (!h || !Array.isArray(h.time) || !h.time.length) throw new Error('Open-Meteo response has no hourly data');
@@ -87,7 +101,8 @@ export function parseEnsemble(json, model, fetchedAt = new Date(), stationAltM =
     if (hasData(a)) gh[l] = a.map((v) => (v === null || v === undefined ? null : Math.round(v / 10) * 10));
   }
   return {
-    source: 'Open-Meteo ensemble API (CC BY 4.0)', model, fetchedUtc: fetchedAt.toISOString(),
+    source: source === 'historical' ? 'Open-Meteo historical forecast API (CC BY 4.0)' : 'Open-Meteo ensemble API (CC BY 4.0)',
+    kind: source, model: source === 'historical' ? 'best_match' : model, fetchedUtc: fetchedAt.toISOString(),
     lat: json.latitude, lon: json.longitude, modelElevationM: json.elevation ?? null, stationAltM,
     times: h.time.map((t) => +t), members, gh: Object.keys(gh).length ? gh : null,
   };
