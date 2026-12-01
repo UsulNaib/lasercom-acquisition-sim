@@ -93,19 +93,41 @@ export function parseEnsemble(json, model, fetchedAt = new Date(), stationAltM =
     if (anyPl) { mem.pl = pl; any = true; }
     if (any) members.push(mem);
   }
-  if (!members.length) throw new Error('Open-Meteo returned no cloud data for this model and location');
+  if (!members.length) throw new Error('Open-Meteo returned no cloud data for this model, location and period');
   // Heights of the pressure levels (control member; the spread between members is negligible here)
   const gh = {};
   for (const l of CLOUD_LEVELS) {
     const a = h[`geopotential_height_${l}hPa`];
     if (hasData(a)) gh[l] = a.map((v) => (v === null || v === undefined ? null : Math.round(v / 10) * 10));
   }
-  return {
+  const snap = {
     source: source === 'historical' ? 'Open-Meteo historical forecast API (CC BY 4.0)' : 'Open-Meteo ensemble API (CC BY 4.0)',
     kind: source, model: source === 'historical' ? 'best_match' : model, fetchedUtc: fetchedAt.toISOString(),
     lat: json.latitude, lon: json.longitude, modelElevationM: json.elevation ?? null, stationAltM,
     times: h.time.map((t) => +t), members, gh: Object.keys(gh).length ? gh : null,
   };
+  return trimSnapshot(snap);
+}
+
+// Drop leading/trailing hours in which no member has any cloud value (e.g. archive not available
+// for the first days of the request), so the reported coverage matches the real data.
+function trimSnapshot(snap) {
+  const n = snap.times.length;
+  const has = (k) => snap.members.some((m) => ['total', 'low', 'mid', 'high'].some((v) => m[v] && m[v][k] != null)
+    || (m.pl && Object.values(m.pl.cc).some((a) => a[k] != null)));
+  let a = 0, b = n - 1;
+  while (a < n && !has(a)) a++;
+  while (b > a && !has(b)) b--;
+  if (a >= n) throw new Error('Open-Meteo returned no cloud data for this model, location and period');
+  if (a === 0 && b === n - 1) return snap;
+  const cut = (arr) => (Array.isArray(arr) ? arr.slice(a, b + 1) : arr);
+  snap.times = cut(snap.times);
+  for (const m of snap.members) {
+    for (const k of Object.keys(m)) if (Array.isArray(m[k])) m[k] = cut(m[k]);
+    if (m.pl) for (const kind of Object.keys(m.pl)) for (const l of Object.keys(m.pl[kind])) m.pl[kind][l] = cut(m.pl[kind][l]);
+  }
+  if (snap.gh) for (const l of Object.keys(snap.gh)) snap.gh[l] = cut(snap.gh[l]);
+  return snap;
 }
 
 export function snapshotRange(snap) {

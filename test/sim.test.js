@@ -311,3 +311,14 @@ test('weather source for past periods: archived ensemble ≤ 90 days, historical
   assert.doesNotMatch(h, /models=/);
   assert.match(h, /start_date=2025-01-01&end_date=2025-01-03|start_date=2025-01-01.*end_date=2025-01-03/);
 });
+
+test('empty leading/trailing hours are trimmed from a weather snapshot; all-empty fails', async () => {
+  const { parseEnsemble, snapshotRange } = await import('../src/sim/weather.js');
+  const t0 = Date.UTC(2026, 10, 22) / 1000;
+  const time = Array.from({ length: 6 }, (_, k) => t0 + k * 3600);
+  const vals = [null, null, 20, 30, 40, null];
+  const sn = parseEnsemble({ hourly: { time, cloud_cover: vals, cloud_cover_member01: vals } }, 'ecmwf_ifs025');
+  assert.deepEqual(snapshotRange(sn), [(t0 + 2 * 3600) * 1000, (t0 + 4 * 3600) * 1000]);
+  assert.equal(sn.members[0].total.length, 3);
+  assert.throws(() => parseEnsemble({ hourly: { time, cloud_cover: time.map(() => null) } }, 'x'), /no cloud data/);
+});

@@ -321,33 +321,48 @@ function updateWeatherNote(msg, isErr) {
   note.textContent = `${what}: ${snap.members.length} member${snap.members.length === 1 ? '' : 's'}, ${new Date(r[0]).toISOString().slice(0, 16).replace('T', ' ')} → ${new Date(r[1]).toISOString().slice(0, 16).replace('T', ' ')} UTC, fetched ${snap.fetchedUtc.slice(0, 16).replace('T', ' ')} UTC. ${lv}${cell}${stale} Weather data by Open-Meteo.com (CC BY 4.0).`;
 }
 
+async function fetchWeatherFrom(source, start, end) {
+  const url = forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end, cfg.groundStation.altM, source);
+  const res = await fetch(url);
+  const json = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
+  return parseEnsemble(json, cfg.weather.model, new Date(), cfg.groundStation.altM, source);
+}
+
 async function fetchWeather() {
   try {
     const start = resolveStartTime(cfg);
     const now = Date.now();
-    const source = weatherSource(start.getTime(), now);
+    let source = weatherSource(start.getTime(), now);
     if (!source) throw new Error(`Weather archives start in 2016; the search start ${start.toISOString().slice(0, 10)} is earlier.`);
     const model = WEATHER_MODELS[cfg.weather.model] || WEATHER_MODELS.ecmwf_ifs025;
     const days = cfg.scenario.passSearchDays || 2;
     if (source === 'ensemble' && start.getTime() > now + model.days * 86400e3) throw new Error(`The search start is beyond the ${model.days}-day range of this model.`);
-    // historical: the whole window; ensemble: up to the model's forecast horizon
-    const endMs = source === 'historical'
-      ? Math.min(start.getTime() + (days + 1) * 86400e3, now - 86400e3)
-      : Math.min(start.getTime() + (days + 1) * 86400e3, now + model.days * 86400e3);
-    const end = new Date(Math.max(endMs, start.getTime()));
-    updateWeatherNote(source === 'historical'
-      ? 'Fetching the archived (historical) forecast from Open-Meteo…'
-      : 'Fetching the ensemble forecast from Open-Meteo…');
-    const res = await fetch(forecastUrl(cfg.groundStation.latDeg, cfg.groundStation.lonDeg, cfg.weather.model, new Date(start.getTime() - 3600e3), end, cfg.groundStation.altM, source));
-    const json = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(json && json.reason ? json.reason : `HTTP ${res.status}`);
-    cfg.weather.snapshot = parseEnsemble(json, cfg.weather.model, new Date(), cfg.groundStation.altM, source);
+    const endFor = (src) => new Date(Math.max(start.getTime(), Math.min(start.getTime() + (days + 1) * 86400e3,
+      src === 'historical' ? now + 14 * 86400e3 : now + model.days * 86400e3)));
+    // the first pass must be covered; otherwise the archive did not have the data
+    const need = start.getTime() + 3600e3;
+    let snap = null, firstErr = null;
+    if (source === 'ensemble') {
+      updateWeatherNote('Fetching the ensemble forecast from Open-Meteo…');
+      try {
+        snap = await fetchWeatherFrom('ensemble', start, endFor('ensemble'));
+        if (snapshotRange(snap)[0] > need) { firstErr = new Error(`the ensemble archive starts only at ${new Date(snapshotRange(snap)[0]).toISOString().slice(0, 16)}Z`); snap = null; }
+      } catch (e) { firstErr = e; }
+      if (!snap && start.getTime() < now) source = 'historical'; // past period not in the ensemble archive
+    }
+    if (!snap && source === 'historical') {
+      updateWeatherNote(`${firstErr ? 'No ensemble data for this period – ' : ''}fetching the archived (historical) forecast from Open-Meteo…`);
+      snap = await fetchWeatherFrom('historical', start, endFor('historical'));
+    }
+    if (!snap) throw firstErr || new Error('no data');
+    cfg.weather.snapshot = snap;
     if (!cfg.weather.enabled) cfg.weather.enabled = true;
     applyAutoAtmosphere();
     store();
     buildForm();
-    setStatus(source === 'historical'
-      ? 'Archived weather loaded (deterministic forecast, one member – no ensemble spread for periods older than 90 days). Press <b>Run simulation</b>.'
+    setStatus(snap.kind === 'historical'
+      ? `Archived weather loaded (deterministic forecast, one member – no ensemble spread)${firstErr ? ' because the ensemble archive has no data for this period' : ''}. Press <b>Run simulation</b>.`
       : 'Cloud forecast loaded – the pass list now shows the forecast cloud blockage (☁). Press <b>Run simulation</b>.');
     if (last) { last = null; showGeometryOnly(); } // refresh the geometry panel with the new forecast
   } catch (e) {
